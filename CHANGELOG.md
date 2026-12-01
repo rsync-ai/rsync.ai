@@ -52,9 +52,14 @@ ships in this repository, and the stack sizes itself to the server it runs on.
   deep gold layer is no longer cut with `chain_depth_exceeded`.
 - **The `nse-india` connector follows NSE's move of its API to `www.nseindia.in`.** Every
   other cross-host redirect is still refused.
+- **Home's first-run checklist goes away once you have queried your data.** Its last step
+  read the monthly natural-language query count, so SQL run in the Explorer never ticked it
+  and a new month brought the checklist back. It now ticks on any answered question (SQL in
+  the Explorer, a document find, or a natural-language question) and stays ticked.
 
 ### 🔒 Security
 - `gorilla/websocket` at the fixed commit for GO-2026-6278 in api-gateway.
+- Next.js 16.4.3 → 16.4.6 in the frontend.
 
 ## [0.2.0] - 2026-11-12
 

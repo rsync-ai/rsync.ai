@@ -50,7 +50,7 @@ function res(status: number, body: unknown) {
   } as unknown as Response
 }
 
-const empty = { sourceCount: 0, destinationCount: 0, pipelineCount: 0, queryCount: 0 }
+const empty = { sourceCount: 0, destinationCount: 0, pipelineCount: 0, hasQueried: false }
 
 // GET /api/v1/demo/status and POST /api/v1/demo/seed as demo.go answers them.
 const demoStatus = {

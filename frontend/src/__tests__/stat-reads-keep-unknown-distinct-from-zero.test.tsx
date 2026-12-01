@@ -135,7 +135,7 @@ describe("HomeOverview", () => {
 })
 
 describe("FirstRunOnboarding", () => {
-  const activated = { sourceCount: 2, destinationCount: 1, pipelineCount: 1, queryCount: 4 }
+  const activated = { sourceCount: 2, destinationCount: 1, pipelineCount: 1, hasQueried: true }
 
   it("stays retired for an activated workspace whose re-verification cannot be read", async () => {
     allReadsNotFound()

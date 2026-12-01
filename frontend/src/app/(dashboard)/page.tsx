@@ -11,6 +11,7 @@ import { ActivityMetricsProvider } from "@/components/runs/ActivityMetricsProvid
 import { RunCharts } from "@/components/runs/RunCharts"
 import { FirstRunOnboarding } from "@/components/onboarding/FirstRunOnboarding"
 import { API_GATEWAY_URL, API_GATEWAY_URL_INTERNAL } from "@/lib/config/api"
+import { hasAskedAQuestion } from "@/lib/onboarding/has-queried"
 
 export const dynamic = "force-dynamic"
 
@@ -50,7 +51,7 @@ async function fetchGatewayJSON(path: string) {
 }
 
 /**
- * The four counts the first-run checklist is about. Only these are read on the
+ * The four checks the first-run checklist is about. Only these are read on the
  * server, to decide whether to render the checklist at all; everything else on
  * Home loads in the browser. An unreadable count reads 0 here, which can only
  * show the checklist, and the checklist re-reads and hides itself when done.
@@ -66,8 +67,8 @@ async function getOnboardingCounts() {
     pipelineCount: Number(pipelines?.total ?? pipelines?.pipelines?.length ?? 0),
     sourceCount: Number(sources?.total ?? sources?.connections?.length ?? 0),
     destinationCount: Number(destinations?.total ?? destinations?.connections?.length ?? 0),
-    // NL→SQL queries run this month (onboarding step 4 = "ask a question").
-    queryCount: Number(usage?.queries_used ?? 0),
+    // Onboarding step 4 = "ask a question": ever, by any path (has-queried.ts).
+    hasQueried: hasAskedAQuestion(usage),
   }
 }
 
@@ -80,7 +81,7 @@ async function getOnboardingCounts() {
 export default async function HomePage() {
   const counts = await getOnboardingCounts()
   const onboarded =
-    counts.sourceCount > 0 && counts.destinationCount > 0 && counts.pipelineCount > 0 && counts.queryCount > 0
+    counts.sourceCount > 0 && counts.destinationCount > 0 && counts.pipelineCount > 0 && counts.hasQueried
 
   return (
     <div className="space-y-6">

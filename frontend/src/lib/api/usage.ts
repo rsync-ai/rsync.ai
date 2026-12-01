@@ -32,6 +32,12 @@ export interface WorkspaceUsage {
   plan_expires_at?: string | null
   /** NL→SQL queries generated this month (direct SQL is unlimited, not counted). */
   queries_used: number
+  /**
+   * Ever had a question of its data answered, by any path (Explorer SQL, a
+   * document find, NL); never resets. The first-run checklist reads this, never
+   * queries_used (lib/onboarding/has-queried.ts).
+   */
+  has_queried?: boolean
   /** plan's included monthly NL→SQL query allowance; null = unlimited/unknown */
   queries_limit?: number | null
   transfer: {

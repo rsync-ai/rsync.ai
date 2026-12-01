@@ -349,6 +349,9 @@ func recordNLQueryUsage(c *gin.Context, connectionID string) {
 	); err != nil {
 		log.WithError(err).Warnf("nl_query_usage: meter failed for workspace %s; ignoring", wsID)
 	}
+	// The meter resets monthly and counts no direct SQL, so the Home checklist reads
+	// this one-time mark instead (onboarding_explored.go).
+	markWorkspaceExplored(c)
 }
 
 // =============================================================================
@@ -517,6 +520,9 @@ func ExecuteExplorerQuery(c *gin.Context) {
 	if isWrite {
 		auditExplorerWrite(c, req.ConnectionID, connectorType, validation.StatementType, req.SQL, result)
 	}
+
+	// The Home checklist's "ask a question of your data" step (onboarding_explored.go).
+	markWorkspaceExplored(c)
 
 	c.JSON(http.StatusOK, result)
 }

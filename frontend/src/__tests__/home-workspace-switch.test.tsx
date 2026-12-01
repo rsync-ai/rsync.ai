@@ -119,7 +119,7 @@ const run = (name: string, i: number) => ({
 })
 
 const emptyWs: WorkspaceData = { sources: 0, destinations: 0, pipelines: 0 }
-const noCounts = { sourceCount: 0, destinationCount: 0, pipelineCount: 0, queryCount: 0 }
+const noCounts = { sourceCount: 0, destinationCount: 0, pipelineCount: 0, hasQueried: false }
 
 /** The big number on an overview card, as shown ("—" when unknown). */
 function cardTotal(title: string) {

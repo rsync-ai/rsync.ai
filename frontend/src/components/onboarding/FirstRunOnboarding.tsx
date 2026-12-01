@@ -16,13 +16,15 @@ import { Card } from "@/components/ui/card"
 import { authFetch } from "@/lib/api/auth-fetch"
 import { readStatOrUnknown } from "@/lib/api/read-stat"
 import { captureWorkspace, onActiveWorkspaceChange } from "@/lib/workspace/active-workspace"
+import { hasAskedAQuestion } from "@/lib/onboarding/has-queried"
 import { Check, Database, ArrowRightLeft, Sparkles, Search, Wand2, Loader2, LucideIcon } from "lucide-react"
 
 export interface OnboardingCounts {
   sourceCount: number
   destinationCount: number
   pipelineCount: number
-  queryCount: number
+  /** Ever had a question of its data answered (Explorer SQL, a document find, or NL). */
+  hasQueried: boolean
 }
 
 // Shape of GET /api/v1/demo/status. `available` is false on cloud and on any
@@ -93,10 +95,11 @@ export function FirstRunOnboarding({ initial }: { initial: OnboardingCounts }) {
         pipelineCount: p ? (p.total ?? p.pipelines?.length ?? 0) : initial.pipelineCount,
         sourceCount: s ? (s.total ?? s.connections?.length ?? 0) : initial.sourceCount,
         destinationCount: d ? (d.total ?? d.connections?.length ?? 0) : initial.destinationCount,
-        // Step 4 = "ask a question of your data". queries_used is the NL→SQL
-        // query count (usage.go), which fires for CDC pipelines too — unlike a
-        // "successful execution", which CDC/streaming syncs never record.
-        queryCount: u ? (u.queries_used ?? 0) : initial.queryCount,
+        // Step 4 = "ask a question of your data": a one-time mark set by any
+        // answered question, SQL included, never the monthly NL→SQL meter
+        // (has-queried.ts). Like the other steps it fires for CDC pipelines too,
+        // unlike a "successful execution", which CDC/streaming syncs never record.
+        hasQueried: u ? hasAskedAQuestion(u) : initial.hasQueried,
       }
     } catch {
       /* keep SSR values on failure */
@@ -212,7 +215,7 @@ export function FirstRunOnboarding({ initial }: { initial: OnboardingCounts }) {
         desc: "Query the synced rows in natural language in the Explorer",
         href: "/explorer",
         cta: "Open Explorer",
-        done: counts.queryCount > 0,
+        done: counts.hasQueried,
       },
     ],
     [counts],
