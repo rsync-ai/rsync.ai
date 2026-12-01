@@ -12,6 +12,8 @@ All notable changes to rsync.ai are documented in this file.
 Changes since the last release. They move under a version heading when that version
 is tagged.
 
+## [0.3.0] - 2026-12-01
+
 Everything since v0.2.0. The AI connector generator, the one part v0.2.0 left out, now
 ships in this repository, and the stack sizes itself to the server it runs on.
 
