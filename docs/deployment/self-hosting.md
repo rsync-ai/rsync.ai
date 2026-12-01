@@ -36,6 +36,13 @@ Deploy rsync-ai on your own infrastructure with production-grade security, TLS, 
 Add 8 GB RAM if you run an LLM locally — the bundled Ollama overlay or your own server. A cloud
 LLM, or none, adds nothing.
 
+`install.sh` sizes the stack to the machine it runs on — memory ceilings, JVM heaps,
+Redis and Postgres pools — through `RSYNC_SIZE` (`auto` by default; `small`, `medium`,
+`large` or `custom`), recorded in `.env`: see
+[the quickstart](../getting-started/quickstart.md). The Kubernetes installer does the same
+for a cluster ([Server size](kubernetes.md)). `docker-compose.prod.yml` is not sized:
+its limits are the ones written in it.
+
 ### Software
 
 | Dependency | Version | Notes |

@@ -271,6 +271,6 @@ spec:
 
               echo "Database bootstrap complete"
           resources:
-            requests: { cpu: 100m, memory: 128Mi }
+            requests: { cpu: 50m, memory: 128Mi }
             limits: { memory: 256Mi }
 {{- end }}

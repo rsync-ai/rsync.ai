@@ -22,36 +22,27 @@ Rename ``excludes.txt`` in THIS repo and the checks would quietly stop running, 
 a green tick and no subject -- the vacuous pass this suite exists to prevent.
 
 THE DISCRIMINATOR. A cut tree is not a broken tree, and the difference is visible:
-the cut removes things from BOTH lists. ``scripts/flip`` goes with
-``excludes.txt``; the moat half of ``src/agents/tool_generator/`` goes with
-``oss-strip-list.txt``. Both gone means the cut ran and there is nothing left to
-check. Both present means this is the private repo and the guards must run. One of
-each is a repo in a state no procedure produces -- a rename, a bad merge, a partial
-delete -- and that fails loudly rather than skipping, which is the whole point.
+the cut removes several unrelated things at once. Two witnesses, from two separate
+``excludes.txt`` lines: ``scripts/flip`` (which takes ``excludes.txt`` itself) and
+``CAPABILITIES-ARCHIVE.md``. Both gone means the cut ran and there is nothing left
+to check. Both present means this is the private repo and the guards must run. One
+of each is a repo in a state no procedure produces -- a rename, a bad merge, a
+partial delete -- and that fails loudly rather than skipping, which is the whole
+point.
 
-WHICH PATH WITNESSES THE STRIP LIST. Not one named here. This file used to hard-code
-``src/agents/tool_generator/generator`` as the moat witness, and then that package
-was promoted OUT of the moat and into the community image. The line still named a
-real directory, so nothing in the private repo went red -- but in the public repo
-the witness was present while ``excludes.txt`` was gone, which is precisely the
-"one of each" case, so every guard importing this module would have failed with
-``half-cut tree`` on the first CI run. The witness is now whatever
-``oss-strip-list.txt`` currently names (``_cut_collection.tree_is_intact``), so
-promoting a subtree cannot leave a stale witness behind.
+Until v0.3.0 the second witness was the AI-generator half of
+``src/agents/tool_generator/``, which ``llm-service/oss-strip-list.txt`` used to
+strip. The generator ships publicly now, so it is present on both sides of the cut
+and cannot tell them apart; the witness moved to a file the cut still deletes.
 """
 
 import os
-import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _cut_collection import tree_is_intact  # noqa: E402
-
-# One witness from each half of the cut. excludes.txt is what the flip reads to know
-# what to remove; the other half is derived, see the docstring.
+# Two witnesses from separate excludes.txt lines; see the docstring.
 _FROM_EXCLUDES = os.path.join("scripts", "flip", "excludes.txt")
-_FROM_STRIP_LIST = "the paths llm-service/oss-strip-list.txt removes"
+_SECOND_WITNESS = "CAPABILITIES-ARCHIVE.md"
 
 
 def _present(rel):
@@ -69,17 +60,17 @@ def is_a_pre_cut_tree():
     """
     import pytest
 
-    excludes, moat = _present(_FROM_EXCLUDES), tree_is_intact()
-    if excludes and moat:
+    excludes, archive = _present(_FROM_EXCLUDES), _present(_SECOND_WITNESS)
+    if excludes and archive:
         return True
-    if not excludes and not moat:
+    if not excludes and not archive:
         return False
     pytest.fail(
         "half-cut tree: %s is %s but %s is %s. No step of the flip produces this -- "
         "the runbook removes both, and the private repo has both. Something was "
         "renamed, half-deleted, or merged wrong, and skipping here would hide it."
         % (_FROM_EXCLUDES, "present" if excludes else "gone",
-           _FROM_STRIP_LIST, "present" if moat else "gone"))
+           _SECOND_WITNESS, "present" if archive else "gone"))
 
 
 def require_a_pre_cut_tree():
@@ -91,4 +82,4 @@ def require_a_pre_cut_tree():
     pytest.skip(
         "the public cut has already run on this checkout (%s and %s are both "
         "gone) -- these guards check that the cut WILL be clean, so there is "
-        "nothing left for them to read" % (_FROM_EXCLUDES, _FROM_STRIP_LIST))
+        "nothing left for them to read" % (_FROM_EXCLUDES, _SECOND_WITNESS))

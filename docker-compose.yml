@@ -140,6 +140,7 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: postgres
+    restart: unless-stopped
     logging:
       driver: json-file
       options:
@@ -182,6 +183,10 @@ services:
     image: apache/kafka:3.7.0
     hostname: kafka
     container_name: rsync-ai-kafka
+    # Without this, Kafka OOM-killed on 2026-11-11 stayed down for a day. Every
+    # long-running service here states a policy, as in docker-compose.prod.yml and
+    # docker-compose.quickstart.yml: llm-service/tests/test_compose_services_restart_after_a_crash.py
+    restart: unless-stopped
     logging:
       driver: json-file
       options:
@@ -269,8 +274,17 @@ services:
       KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m -XX:+ExitOnOutOfMemoryError"
     volumes:
       - kafka_data:/var/lib/kafka/data
+    # The JVM check runs only until it passes once per container start, then the
+    # open port is the signal: see the same healthcheck in
+    # docker-compose.quickstart.yml for why (each JVM run costs ~4s of CPU).
     healthcheck:
-      test: /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1
+      test:
+        - CMD-SHELL
+        - >-
+          k="$$(cat /proc/sys/kernel/random/boot_id)-$$(cut -d' ' -f22 /proc/1/stat)";
+          [ "$$(cat /tmp/rsync-kafka-api-ok 2>/dev/null)" = "$$k" ] && nc -z -w 2 localhost 9092 && exit 0;
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1 &&
+          echo "$$k" > /tmp/rsync-kafka-api-ok
       interval: 30s
       timeout: 15s
       retries: 5
@@ -343,6 +357,7 @@ services:
     image: apicurio/apicurio-registry:3.0.6
     hostname: schema-registry
     container_name: schema-registry
+    restart: unless-stopped
     logging:
       driver: json-file
       options:
@@ -406,6 +421,7 @@ services:
   temporal:
     image: temporalio/auto-setup:1.22.7
     container_name: temporal
+    restart: unless-stopped
     logging:
       driver: json-file
       options:
@@ -438,6 +454,7 @@ services:
   temporal-ui:
     image: temporalio/ui:2.21.3
     container_name: temporal-ui
+    restart: unless-stopped
     logging:
       driver: json-file
       options:
@@ -455,6 +472,7 @@ services:
   temporal-admin-tools:
     image: temporalio/admin-tools:1.22.7
     container_name: temporal-admin-tools
+    restart: unless-stopped
     logging:
       driver: json-file
       options:
@@ -477,6 +495,7 @@ services:
       dockerfile: backend-temporal-adapter/Dockerfile
       args: *build-info
     container_name: rsync-ai-temporal-adapter
+    restart: unless-stopped
     depends_on:
       temporal:
         condition: service_healthy
@@ -602,6 +621,13 @@ services:
       CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: "${KAFKA_REPLICATION_FACTOR:-1}"
       CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: "${KAFKA_REPLICATION_FACTOR:-1}"
       CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: "${KAFKA_REPLICATION_FACTOR:-1}"
+      # Partition counts for two of the same topics. Connect's defaults (offsets
+      # 25, status 5) were 30 of the 43 partitions on an idle install -- each a
+      # log segment and index on a broker sized for 2 cores, and one worker never
+      # reads them in parallel. Read only when Connect CREATES the topic: a stack
+      # whose topics already exist keeps its old counts until its volume is reset.
+      CONNECT_OFFSET_STORAGE_PARTITIONS: "5"
+      CONNECT_STATUS_STORAGE_PARTITIONS: "1"
       KEY_CONVERTER: "org.apache.kafka.connect.json.JsonConverter"
       VALUE_CONVERTER: "org.apache.kafka.connect.json.JsonConverter"
       OFFSET_FLUSH_INTERVAL_MS: 10000
@@ -1193,6 +1219,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: redis
+    restart: unless-stopped
     logging:
       driver: json-file
       options:
@@ -1667,6 +1694,7 @@ services:
       dockerfile: Dockerfile
       args: *build-info
     container_name: rsync-ai-llm-service
+    restart: unless-stopped
     env_file:
       # Gitignored local override. `required: false` so `docker compose config`
       # (e.g. the e2e/staging wiring guards) doesn't hard-fail on a runner that
@@ -1746,6 +1774,7 @@ services:
         # sidecar's image tag in docker-compose.prod.yml. Bump both via one env knob.
         BUILDKIT_VERSION: ${BUILDKIT_VERSION:-v0.31.2}
     container_name: rsync-ai-connector-deployer
+    restart: unless-stopped
     environment:
       - ENVIRONMENT=development
       - LOG_FORMAT=json
@@ -1840,6 +1869,7 @@ services:
       context: ./llm-service
       dockerfile: Dockerfile
     container_name: rsync-ai-tool-generator
+    restart: unless-stopped
     env_file:
       # Gitignored local override. `required: false` so `docker compose config`
       # (e.g. the e2e/staging wiring guards) doesn't hard-fail on a runner that
@@ -1902,11 +1932,7 @@ services:
       - OTEL_TRACES_EXPORTER=otlp
       - OTEL_METRICS_EXPORTER=otlp
     # No host port — tool-generator is internal only, accessed via api-gateway
-    # Entrypoint is src.lifecycle.main, NOT src.agents.tool_generator.service: the
-    # latter is the connector-GENERATION service and is not part of this repo, so
-    # its module would be missing and the container would die on import. This one
-    # serves the connector-lifecycle surface the data plane calls (/v1/deploy).
-    command: ["python", "-m", "src.lifecycle.main"]
+    command: ["python", "-m", "src.agents.tool_generator.service"]
     # SEC-H-02: tool-generator runs the image's default unprivileged appuser
     # (uid 1000) — it no longer needs root, because it no longer holds the
     # docker socket. All JIT build/run goes through the connector-deployer
@@ -1952,6 +1978,7 @@ services:
       context: ./llm-service
       dockerfile: Dockerfile
     container_name: rsync-ai-planner
+    restart: unless-stopped
     env_file:
       # Gitignored local override. `required: false` so `docker compose config`
       # (e.g. the e2e/staging wiring guards) doesn't hard-fail on a runner that
@@ -2023,6 +2050,7 @@ services:
   # Frontend (Next.js)
   frontend:
     container_name: rsync-ai-frontend
+    restart: unless-stopped
     build:
       context: ./frontend
       dockerfile: Dockerfile

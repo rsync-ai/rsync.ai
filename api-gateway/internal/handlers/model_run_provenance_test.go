@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -254,7 +255,8 @@ func TestRecordChainDepthSkips_TheModelPastTheBoundGetsARowSayingSo(t *testing.T
 	depth := maxTriggerChainDepth + 1
 	expectDownstreamLookup(mock, provUpstream, [2]string{"sb", provModelB})
 	mock.ExpectQuery(`INSERT INTO saved_query_runs[\s\S]*'skipped'`).
-		WithArgs(provModelB, "sb", skipChainDepthExceeded, "the rebuild chain reached its limit of 8 hops", provActor,
+		WithArgs(provModelB, "sb", skipChainDepthExceeded,
+			fmt.Sprintf("the rebuild chain reached its limit of %d hops", maxTriggerChainDepth), provActor,
 			upstreamKindModel, provUpstream, provRunA, "", int64(depth), int64(0)).
 		WillReturnRows(sqlmock.NewRows([]string{"run_id"}).AddRow(provRunB))
 

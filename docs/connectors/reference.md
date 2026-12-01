@@ -85,21 +85,22 @@ Two rules that are easy to get wrong:
   then the replication slot. Debezium's `publication.autocreate.mode` is held at `disabled` so
   it cannot create these itself and reverse the order. Reversing it loses data silently.
 - **The CDC allowlist is hand-mirrored in two files.** `debeziumSupportedDatabases` in
-  [`tools.go:588`](../../api-gateway/internal/handlers/tools.go) is the list the API
-  serves, and it is the only copy present in a self-hosted image.
-  The generator keeps a second copy that ships only in the full tree; a test holds the
-  two in step.
+  [`tools.go:629`](../../api-gateway/internal/handlers/tools.go) is the list the API
+  serves.
+  The generator keeps a second copy, `cdc_policy.debezium_supported_databases` in
+  [`capability_rules.yaml`](../../llm-service/src/agents/tool_generator/config/capability_rules.yaml);
+  `test_go_and_yaml_cdc_allowlists_are_in_lockstep` holds the two in step.
   A database absent from the list is batch-only even when its category qualifies —
   ClickHouse and Redshift are both `relational_db` and both batch-only for this reason.
 
 ## Adding a connector
 
-Connectors not in the catalogue can be generated from an API's documentation — **in the
-hosted service only.** Connector *generation* is stripped from self-hosted images, so if
-you are running your own stack skip to the
-[developer guide](developer-guide.md) and write the connector by hand. Details of what is
-and is not in a self-hosted image:
-[what you get when you self-host](../deployment/self-host-feature-boundary.md#connector-generation-what-exactly-is-missing).
+Connectors not in the catalogue can be generated from an API's documentation, its name, a
+GraphQL schema or an uploaded OpenAPI document — in the hosted service and, since v0.3.0, on
+a self-hosted **Docker Compose** install, where everything but a spec upload runs on **your
+own LLM key**. The **Kubernetes (Helm)** chart takes an uploaded spec only and keeps nothing;
+there, write the connector by hand with the [developer guide](developer-guide.md). Details:
+[what you get when you self-host](../deployment/self-host-feature-boundary.md#connector-generation-on-a-self-hosted-stack).
 
 
 ```bash
@@ -110,14 +111,16 @@ curl -X POST http://localhost:5001/api/v1/connectors/generate \
 ```
 
 This route is authenticated and workspace-scoped
-(`api-gateway/cmd/server/main.go:1178`); `$RSYNC_TOKEN` is a session token for the workspace
+(`api-gateway/cmd/server/main.go:1214`); `$RSYNC_TOKEN` is a session token for the workspace
 the connector should belong to. The generator itself runs inside llm-service and is not
 reachable from the host — its port is deliberately unpublished, so calling it directly is
 connection-refused.
 
-The api-gateway route exists in every build, self-hosted included, because there is no
-edition gate. Self-hosted it returns an error: the `tool-generator` container runs
-`src.lifecycle.main`, which serves `/v1/deploy` but not `/v1/generate`.
+The api-gateway route exists in every build, because there is no edition gate. On a
+Docker Compose install it reaches the full generator; without a model key, a request that
+needs one answers 503 `llm_not_configured`. On the Helm chart the `tool-generator` runs
+`src.lifecycle.main`, which converts an uploaded OpenAPI document only and cannot keep the
+result.
 
 See the [connector developer guide](developer-guide.md) for what to do with the result,
 including the template-sync rule for hand-curated connectors.

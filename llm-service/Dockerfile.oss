@@ -1,19 +1,20 @@
-# OSS / community connector-lifecycle image.
+# Connector-lifecycle image (the Helm chart's `tool-generator`).
 #
 # Built from the SAME ./llm-service source tree as the private Dockerfile, but with an
-# ALLOWLIST copy: only the moat-free lifecycle and rendering modules are baked in. The
-# agentic half of the generation package (src/agents/tool_generator/agents, .../config,
-# .../harness, .../mock_server, discovery_routes, oauth), the LLM gateway (src/gateway)
-# and the planner are NEVER COPY'd, so the curated moat (vendor_apis.yaml /
-# auth_rules.yaml / capability_rules.yaml / learned_apis.jsonl) cannot end up in any
-# image layer.
+# ALLOWLIST copy and requirements-oss.txt: only the lifecycle (/v1/deploy) and the
+# deterministic OpenAPI renderer (/v1/generate) are baked in, so the image carries none
+# of the LLM/NLP dependency tree. The AI generator (src/agents/tool_generator/agents,
+# .../config, .../harness, service.py, ...), the LLM gateway (src/gateway) and the
+# planner are left out because they need that tree, not because they are withheld --
+# they ship in the community image (Dockerfile.community), which the quickstart runs.
 #
-# Proven moat-free by scripts/oss-leak-proof-test.sh (find + layer audit + import-closure).
+# The allowlist is checked by scripts/oss-leak-proof-test.sh (import closure resolves
+# inside the image).
 FROM python:3.11-slim
 
 # Docker CLI + buildx — REQUIRED: /v1/deploy JIT-builds connector images by shelling out to
 # `docker build` with BuildKit named contexts (--build-context shared=...). Same block as the
-# private Dockerfile; the moat is NOT here, this is generic build tooling.
+# private Dockerfile; generic build tooling.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
@@ -38,7 +39,7 @@ WORKDIR /app
 COPY requirements-oss.txt .
 RUN pip install --no-cache-dir -r requirements-oss.txt
 
-# ── ALLOWLIST COPY — moat-free modules ONLY ──────────────────────────────────────────
+# ── ALLOWLIST COPY — lifecycle + deterministic renderer ONLY ──────────────────────────────────────────
 # Package markers (all empty / import-safe).
 COPY src/__init__.py ./src/__init__.py
 COPY src/agents/__init__.py ./src/agents/__init__.py
@@ -47,14 +48,12 @@ COPY src/agents/tool_generator/__init__.py ./src/agents/tool_generator/__init__.
 COPY src/utils/__init__.py ./src/utils/__init__.py
 COPY src/utils/connector_paths.py ./src/utils/connector_paths.py
 COPY src/utils/spec_limits.py ./src/utils/spec_limits.py
-# The moat-free connector-lifecycle package: /v1/deploy handler + docker build/start service.
+# The connector-lifecycle package: /v1/deploy handler + docker build/start service.
 COPY src/agents/tool_generator/deployment/ ./src/agents/tool_generator/deployment/
 # The deterministic renderer behind POST /v1/generate: an OpenAPI or Swagger document in,
 # a working connector out, with no model call and no API key. This is what lets a
-# self-hosted user add a connector for an API we do not curate. What stays out is the
-# curated intelligence that decides WHAT to build. Every subtree below is also COPY'd by
-# Dockerfile.community; adding one here is a moat decision, not a packaging one — check
-# it against oss-strip-list.txt's header first.
+# self-hosted user add a connector for an API we do not curate. Anything added here must
+# import cleanly against requirements-oss.txt (oss-leak-proof-test.sh checks it).
 COPY src/agents/tool_generator/contracts/ ./src/agents/tool_generator/contracts/
 COPY src/agents/tool_generator/generator/ ./src/agents/tool_generator/generator/
 COPY src/agents/tool_generator/scaffold/ ./src/agents/tool_generator/scaffold/
@@ -65,8 +64,9 @@ COPY src/agents/tool_generator/validation/ ./src/agents/tool_generator/validatio
 COPY src/lifecycle/ ./src/lifecycle/
 # NOTE: src/agents/tool_generator/{agents,config,harness,mock_server,tests,utils,prompts},
 # src/agents/tool_generator/{discovery_routes.py,service.py,field_templates.py},
-# src/gateway/, src/agents/planner/ and prompts/ are INTENTIONALLY NOT copied. Do not add
-# a blanket `COPY src/ ./src/` here.
+# src/gateway/, src/agents/planner/ and prompts/ are not copied: they need the full
+# requirements.txt. Do not add a blanket `COPY src/ ./src/` here -- use
+# Dockerfile.community for the full service.
 
 # The licence attributions for what this image ships. A repo-root file this build's
 # context cannot reach, so it comes through the `legal` named context (the repo root).

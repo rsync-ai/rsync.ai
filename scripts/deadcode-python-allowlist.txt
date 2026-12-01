@@ -1,0 +1,57 @@
+# llm-service code no entrypoint reaches, kept on purpose. Read by
+# scripts/check-deadcode-python.py, which fails on any finding not listed here
+# AND on any line here that is no longer a finding.
+#
+# "<path>" alone is a whole module no entrypoint imports; "<path> <name>" is
+# one class, function, method, property or import nothing reachable uses.
+# Paths are from the repo root. Full-line comments and blank lines are ignored.
+# Every group says why it is kept and what would retire it -- a line without
+# a reason is a deletion nobody made.
+
+# The connector benches (generator trust plan P0 #1397, destination P5 #1440).
+# Test infrastructure that lives in src/ so `python -m harness.bench` and
+# `python -m harness.write_bench` run from the tool generator's directory;
+# test_connector_bench.py, test_destination_bench.py and
+# test_api_destination_refusals.py drive them. No service imports them.
+# Retired by moving harness/ (all but conformance, fixtures and jsonrpc, which
+# scripts/mcp-connectors/generate_and_smoke.py imports) under tests/.
+llm-service/src/agents/tool_generator/harness/bench.py
+llm-service/src/agents/tool_generator/harness/executor_loop.py
+llm-service/src/agents/tool_generator/harness/fake_api.py
+llm-service/src/agents/tool_generator/harness/sink_loop.py
+llm-service/src/agents/tool_generator/harness/spec_corpus.py
+llm-service/src/agents/tool_generator/harness/write_bench.py
+
+# Phase 13e/7 test doubles: an in-process source-to-destination pipeline and a
+# GraphQL mock app. Only test_e2e_pipeline_phase_13e.py and
+# test_graphql_mock_and_validator_phase_7.py import them, and both are dormant
+# (on ci.yml's TG_IGNORES list; tests/DORMANT_TESTS_TO_FIX.md). Retired with
+# those tests: revived and moved under tests/, or deleted together.
+llm-service/src/agents/tool_generator/agents/pipeline_harness.py
+llm-service/src/agents/tool_generator/mock_server/graphql_handler.py
+
+# html.parser.HTMLParser callbacks: feed() calls them by name.
+llm-service/src/agents/tool_generator/utils/html_extractor.py handle_charref
+llm-service/src/agents/tool_generator/utils/html_extractor.py handle_data
+llm-service/src/agents/tool_generator/utils/html_extractor.py handle_endtag
+llm-service/src/agents/tool_generator/utils/html_extractor.py handle_entityref
+llm-service/src/agents/tool_generator/utils/html_extractor.py handle_starttag
+
+# Test seams that reset or inspect module-level state the tests cannot reach
+# otherwise. Retired by a test fixture that owns that state.
+llm-service/src/agents/tool_generator/utils/session_store.py _expire_now
+llm-service/src/agents/tool_generator/utils/session_store.py _reset_store_for_tests
+llm-service/src/agents/tool_generator/utils/session_store.py _size
+llm-service/src/agents/tool_generator/utils/vendor_registry.py _reset_cache_for_tests
+llm-service/src/utils/kafka_security.py reset_failure_cause
+
+# The vendor registry's tier-2 writer. The registry reads learned_apis.jsonl
+# when it exists, but no generation calls this yet (VENDOR_REGISTRY_GUIDE.md,
+# "Tier 2"). Retired when a generation records what it learned, or by the
+# decision to drop tier 2.
+llm-service/src/agents/tool_generator/utils/vendor_registry.py record_learned_api
+
+# A shared connector-path resolver helper (CLAUDE.md: never read <conn>/<file>
+# directly). Only test_connector_auth_contract.py reads through it today; kept
+# beside its siblings so the next reader uses it instead of an rglob.
+llm-service/src/utils/connector_paths.py iter_current_artifact

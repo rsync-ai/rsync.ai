@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event"
 import type { Mock } from "vitest"
 
 import { Header } from "@/components/layout/Header"
+import { WorkspaceProvider } from "@/contexts/WorkspaceContext"
 import { authFetch } from "@/lib/api/auth-fetch"
 import type { Notification as AppNotification } from "@/lib/api/notifications"
 import { ACTIVE_WORKSPACE_EVENT, ACTIVE_WORKSPACE_KEY } from "@/lib/workspace/active-workspace"
@@ -99,7 +100,7 @@ afterEach(() => {
 describe("Header notification bell", () => {
   it("shows the polled unread count on the bell badge", async () => {
     mockAuthFetch(3)
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
 
     // Bell trigger is accessible, and the badge reflects the backend count.
     expect(await screen.findByLabelText("Notifications")).toBeInTheDocument()
@@ -116,14 +117,14 @@ describe("Header notification bell", () => {
 
   it("caps the badge at 9+ when there are more than 9 unread", async () => {
     mockAuthFetch(15)
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
 
     expect(await screen.findByText("9+")).toBeInTheDocument()
   })
 
   it("renders a row a non-technical user can act on: pipeline, impact and next step", async () => {
     mockAuthFetch(1, [driftRow])
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
 
     await userEvent.click(await screen.findByLabelText("Notifications"))
 
@@ -147,7 +148,7 @@ describe("Header notification bell", () => {
         action_label: "Reconnect",
       },
     ])
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
 
     await userEvent.click(await screen.findByLabelText("Notifications"))
 
@@ -162,7 +163,7 @@ describe("Header notification bell", () => {
     // on its 30s tick — so after a switch it kept showing the *previous* workspace's
     // unread number (Beta's 3 while Alpha, with 0 unread, was active).
     mockAuthFetch(3)
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
     expect(await screen.findByText("3")).toBeInTheDocument()
 
     // The workspace we switch to has nothing unread.
@@ -178,7 +179,7 @@ describe("Header notification bell", () => {
     // pipeline names and all, under the new workspace's header. Clearing on the
     // change signal is what makes the rows disappear rather than go stale.
     mockAuthFetch(1, [driftRow])
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
 
     await userEvent.click(await screen.findByLabelText("Notifications"))
     expect(await screen.findByText("orders-sync")).toBeInTheDocument()
@@ -202,7 +203,7 @@ describe("Header notification bell", () => {
         reference_code: "",
       },
     ])
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
 
     await userEvent.click(await screen.findByLabelText("Notifications"))
 

@@ -180,6 +180,6 @@ spec:
                 || echo "WARN: could not set the blob staging expiry rule"
               echo "blob-staging bucket {{ .Values.objectStorage.bucket }} ready"
           resources:
-            requests: { cpu: 50m, memory: 64Mi }
+            requests: { cpu: 25m, memory: 64Mi }
             limits: { memory: 128Mi }
 {{- end }}

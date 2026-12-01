@@ -496,6 +496,8 @@ def test_a_full_run_installs_with_the_documented_helm_command(tmp_path):
     assert "--namespace rsync-ai " in upgrade and "--create-namespace" in upgrade
     assert "--wait" in upgrade and "--timeout 15m" in upgrade
     assert f"-f {tmp_path}/inst/values.generated.yaml" in upgrade
+    # the size file comes after the generated values and before the user's own overrides
+    assert f"-f {tmp_path}/inst/values.generated.yaml -f {tmp_path}/inst/size.generated.yaml" in upgrade, upgrade
     assert "--version" not in upgrade, "a local chart directory takes no --version"
     assert "kubectl -n rsync-ai port-forward" in cp.stdout, "the summary does not say how to open the UI"
     assert "OPENAI_API_KEY" in cp.stdout, "no note that chat needs an LLM key"
@@ -939,23 +941,37 @@ def test_the_tight_profile_constants_are_what_the_chart_saves(tmp_path):
     # Deep-merged, not replaced: concurrent table loads are sized against the memory LIMIT
     # (tableConcurrency reads it back out of the cgroup), so the rung must not touch it.
     assert orch["resources"]["limits"]["memory"] == "2Gi", "the tight rung ate the orchestrator's memory limit"
-    assert orch["resources"]["requests"]["memory"] == "1Gi"
+    default = {(d["kind"], d["metadata"]["name"]): d for d in _render(tmp_path)}
+    default_orch = default[("Deployment", "rsync-ai-orchestrator")]["spec"]["template"]["spec"]["containers"][0]
+    assert orch["resources"]["requests"]["memory"] == default_orch["resources"]["requests"]["memory"], (
+        "the tight rung replaced the orchestrator's requests instead of lowering only its CPU"
+    )
 
 
-def _default_need() -> tuple:
-    """(MiB, m) the DEFAULT install asks for, by the script's own constants."""
-    n = len(_script_var("DEFAULT_CONNECTORS").split(","))
-    mem = int(_script_var("BASE_MEM_MIB")) + n * int(_script_var("CONNECTOR_MEM_MIB")) + int(_script_var("DEMO_MEM_MIB"))
-    cpu = int(_script_var("BASE_CPU_M")) + n * int(_script_var("CONNECTOR_CPU_M")) + int(_script_var("DEMO_CPU_M"))
+def _need(connectors: int, demo: bool) -> tuple:
+    """(MiB, m) an install of this shape asks for, by the script's own constants."""
+    mem = int(_script_var("BASE_MEM_MIB")) + connectors * int(_script_var("CONNECTOR_MEM_MIB"))
+    cpu = int(_script_var("BASE_CPU_M")) + connectors * int(_script_var("CONNECTOR_CPU_M"))
+    if demo:
+        mem, cpu = mem + int(_script_var("DEMO_MEM_MIB")), cpu + int(_script_var("DEMO_CPU_M"))
     return mem, cpu
 
 
+def _default_need() -> tuple:
+    """(MiB, m) the DEFAULT install asks for."""
+    return _need(len(_script_var("DEFAULT_CONNECTORS").split(",")), demo=True)
+
+
 def _lean_need() -> tuple:
-    n = len(_script_var("LEAN_CONNECTORS").split(","))
-    return (
-        int(_script_var("BASE_MEM_MIB")) + n * int(_script_var("CONNECTOR_MEM_MIB")),
-        int(_script_var("BASE_CPU_M")) + n * int(_script_var("CONNECTOR_CPU_M")),
-    )
+    return _need(len(_script_var("LEAN_CONNECTORS").split(",")), demo=False)
+
+
+def _between_default_and_lean() -> tuple:
+    """(MiB, m) of other pods that, on a node with 100 MiB / 100m to spare over the
+    defaults, put the defaults out of reach and leave the lean set in reach."""
+    mem, cpu = _default_need()
+    lean_mem, lean_cpu = _lean_need()
+    return 100 + (mem - lean_mem) // 2, 100 + (cpu - lean_cpu) // 2
 
 
 def _tight_need() -> tuple:
@@ -966,6 +982,47 @@ def _tight_need() -> tuple:
 def _nodes(mem_mib, cpu_m):
     """One node whose allocatable is exactly this, in the order the installer reads it: memory, cpu."""
     return f"{mem_mib}Mi {cpu_m}m"
+
+
+# Single GKE nodes, (allocatable MiB, allocatable m). The e2-standard-2 figure and the
+# system pods below were read off a real one-node GKE e2-standard-2 cluster on
+# 2026-11-27 (`kubectl get nodes` / the installer's own pod listing): 17 pods in
+# kube-system, gke-managed-cim and gmp-system asking 1223 MiB / 628m together.
+E2_STANDARD_2 = (6025, 1930)
+E2_STANDARD_4 = (13622, 3920)
+_GKE_PODS = (  # (namespace, memory request MiB or "" when unset, cpu request m)
+    ("kube-system", 230, 105),  # fluentbit-gke
+    ("kube-system", 160, 25),  # filestore-node
+    ("kube-system", 145, 21),  # gke-metrics-agent
+    ("gke-managed-cim", 130, 105),  # kube-state-metrics
+    ("kube-system", 115, 110),  # kube-dns
+    ("kube-system", 100, 3),  # event-exporter-gke
+    ("kube-system", 60, 15),  # konnectivity-agent
+    ("kube-system", 55, 43),  # metrics-server
+    ("kube-system", 50, 15),  # pdcsi-node
+    ("kube-system", 50, 30),  # node-local-dns
+    ("kube-system", 40, 10),  # filestore-lock-release-controller
+    ("gmp-system", 34, 5),  # collector
+    ("kube-system", 20, 10),  # l7-default-backend
+    ("gmp-system", 15, 1),  # gmp-operator
+    ("kube-system", 10, 20),  # kube-dns-autoscaler
+    ("kube-system", 9, 10),  # konnectivity-agent-autoscaler
+    ("kube-system", "", 100),  # kube-proxy: asks CPU only
+)
+GKE_SYSTEM_PODS = "".join(
+    "Running\\t{}\\t\\tn1\\t{},{}m;\\n".format(ns, f"{mem}Mi" if mem != "" else "", cpu) for ns, mem, cpu in _GKE_PODS
+)
+GKE_SYSTEM_REQUESTS = (
+    sum(mem for _, mem, _ in _GKE_PODS if mem != ""),
+    sum(cpu for _, _, cpu in _GKE_PODS),
+)
+assert GKE_SYSTEM_REQUESTS == (1223, 628), GKE_SYSTEM_REQUESTS
+# More of the cluster's own add-ons than GKE's defaults (a monitoring agent, a mesh
+# control plane): on an e2-standard-4 this leaves less CPU than the lean set asks,
+# and enough for the tight rung. A node short of CPU, not memory -- the case trimming
+# connectors cannot reach (a connector asks 10m).
+BUSY_ADDON_POD = "Running\\tkube-system\\t\\tn1\\t200Mi,2340m;\\n"
+BUSY_ADDON_REQUESTS = (200, 2340)
 
 
 def _fleet_ids(tmp_path):
@@ -986,13 +1043,13 @@ def test_a_cluster_that_fits_the_defaults_gets_the_defaults(tmp_path):
 
 @pytest.mark.skipif(shutil.which("helm") is None, reason="helm not installed")
 def test_a_small_cluster_gets_a_lean_install_instead_of_a_pending_one(tmp_path):
-    """An 8.7 GiB node (one e2-standard-2 pair, Docker Desktop's default) cannot hold the
-    default fleet: helm --wait would sit ten minutes on a Pending orchestrator. The
-    connectors and demo the user did not choose are trimmed instead."""
+    """A node with room for the platform but not for the default fleet and demo beside
+    it: helm --wait would sit ten minutes on a Pending pod. The connectors and demo the
+    user did not choose are trimmed instead."""
     lean_mem, lean_cpu = _lean_need()
     mem, cpu = _default_need()
     assert lean_mem < mem
-    env, log = _fake_cluster(tmp_path, FAKE_NODES=_nodes(lean_mem + 300, cpu + 500))
+    env, log = _fake_cluster(tmp_path, FAKE_NODES=_nodes((lean_mem + mem) // 2, cpu + 500))
     cp = _run(tmp_path, "--no-port-forward", **env)
     assert cp.returncode == 0, cp.stdout + cp.stderr
     assert "Installing a lean set" in cp.stdout
@@ -1004,28 +1061,106 @@ def test_a_small_cluster_gets_a_lean_install_instead_of_a_pending_one(tmp_path):
     assert "RSYNC_CONNECTORS" not in persisted and "RSYNC_DEMO" not in persisted, "the trim was persisted"
 
 
+def _largest_pod(docs, kinds, skip_recreate=False) -> tuple:
+    """(MiB, m) of the largest single pod of these kinds in a render."""
+    big = (0, 0)
+    for d in docs:
+        if d["kind"] not in kinds:
+            continue
+        if skip_recreate and (d["spec"].get("strategy") or {}).get("type") == "Recreate":
+            continue
+        pod = _requested([{**d, "kind": "Job"}])  # one pod, whatever its replica count
+        big = (max(big[0], pod[0]), max(big[1], pod[1]))
+    return big
+
+
 @pytest.mark.skipif(shutil.which("helm") is None, reason="helm not installed")
-def test_a_single_four_vcpu_node_gets_an_install_that_fits(tmp_path):
-    """The GKE smoke test, as a test. One e2-standard-4 (3920m allocatable) with the
-    kube-system DaemonSets GKE puts on every node leaves ~3.4 CPU -- and trimming connectors
-    cannot reach that, because BASE alone asks 3510m and the whole lean fleet is worth 100m.
-    The run this encodes ended with helm 'context deadline exceeded' and four pods that never
-    scheduled. What has to fit is the install, not the fleet."""
-    free_cpu, free_mem = 3920 - 520, 13622 - 600
+def test_a_single_gke_e2_standard_4_gets_the_default_install_with_room_to_upgrade(tmp_path):
+    """The chart once asked 3.7 CPU / 8.8 GiB of requests against ~0.6 CPU / 2.4 GiB of
+    measured idle use, and an e2-standard-4 got the single-replica rung. One such node,
+    with GKE's own pods on it, must get the full default install -- and keep enough free
+    after the hook Jobs finish for an upgrade: helm surges one new pod per RollingUpdate
+    Deployment and re-runs the hook Jobs, and an upgrade that cannot seat them never
+    completes. (An e2-standard-2 is the next test: GKE's own pods leave it too little
+    memory for the defaults.)"""
+    node = E2_STANDARD_4
+    free_mem, free_cpu = node[0] - GKE_SYSTEM_REQUESTS[0], node[1] - GKE_SYSTEM_REQUESTS[1]
+    env, log = _fake_cluster(tmp_path, FAKE_NODES=_nodes(*node), FAKE_PODS=GKE_SYSTEM_PODS)
+    cp = _run(tmp_path, "--no-port-forward", **env)
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    assert "Capacity:" in cp.stdout, cp.stdout
+    assert "Installing a lean" not in cp.stdout and "single-replica" not in cp.stdout, cp.stdout
+    assert _fleet_ids(tmp_path) == _script_var("DEFAULT_CONNECTORS").split(",")
+    assert _values(tmp_path)["demo"]["enabled"] is True
+    assert any(l.startswith("helm upgrade") for l in log.read_text().splitlines()), "it stopped instead of installing"
+
+    # the proof is the rendered chart, not the message: what it is about to install fits
+    docs = _render(tmp_path)
+    mem, cpu = _requested(docs)
+    assert cpu <= free_cpu and mem <= free_mem, f"it asks for {(mem, cpu)} of {(free_mem, free_cpu)}"
+
+    jobs = _requested([d for d in docs if d["kind"] == "Job"])
+    left = (free_mem - (mem - jobs[0]), free_cpu - (cpu - jobs[1]))
+    surge = _largest_pod(docs, ("Deployment",), skip_recreate=True)
+    hook = _largest_pod(docs, ("Job",))
+    assert left[0] >= surge[0] + hook[0] and left[1] >= surge[1] + hook[1], (
+        f"{left} (MiB, m) left after install; an upgrade needs {surge} for a surge pod and {hook} for a hook Job"
+    )
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm not installed")
+def test_a_single_gke_e2_standard_2_gets_a_lean_single_replica_small_install(tmp_path):
+    """The 2 vCPU / 8 GB target, as a real one-node GKE cluster measured it: 6025 MiB
+    allocatable, 1223 MiB of it asked by GKE's own pods. The node is short of MEMORY,
+    not CPU -- the lean set (4992 MiB) misses by ~190 MiB and the single-replica rung
+    fits. That is what the real install printed, and what this pins: lean connectors,
+    no demo, one replica of each front end, and RSYNC_SIZE=auto reading it as small."""
+    free_mem = E2_STANDARD_2[0] - GKE_SYSTEM_REQUESTS[0]
+    free_cpu = E2_STANDARD_2[1] - GKE_SYSTEM_REQUESTS[1]
+    # the control: if the lean set fitted, or the tight rung did not, this would prove nothing
+    assert _lean_need()[0] > free_mem, "an e2-standard-2 now fits the lean set: update this test"
+    assert _tight_need()[0] <= free_mem and _tight_need()[1] <= free_cpu, "the tight rung no longer fits an e2-standard-2"
+
+    env, log = _fake_cluster(tmp_path, FAKE_NODES=_nodes(*E2_STANDARD_2), FAKE_PODS=GKE_SYSTEM_PODS)
+    cp = _run(tmp_path, "--no-port-forward", **env)
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    assert "Installing a lean, single-replica set instead" in cp.stdout, cp.stdout
+    assert "Size: small (auto" in cp.stdout, cp.stdout
+    assert _fleet_ids(tmp_path) == _script_var("LEAN_CONNECTORS").split(",")
+    assert _values(tmp_path)["demo"]["enabled"] is False
+    size_file = tmp_path / "inst" / "size.generated.yaml"
+    upgrade = next(l for l in log.read_text().splitlines() if l.startswith("helm upgrade"))
+    assert f"-f {tmp_path}/inst/values.generated.yaml -f {size_file}" in upgrade, upgrade
+
+    # the proof is the rendered chart, with the size layered on as helm layers it
+    docs = _render(tmp_path, size_file)
+    mem, cpu = _requested(docs)
+    assert cpu <= free_cpu and mem <= free_mem, f"it asks for {(mem, cpu)} of {(free_mem, free_cpu)}"
+    by_name = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+    orch = by_name[("Deployment", "rsync-ai-orchestrator")]["spec"]["template"]["spec"]["containers"][0]
+    assert orch["resources"]["limits"]["memory"] == "1Gi", "small did not lower the orchestrator's ceiling"
+    assert by_name[("Deployment", "rsync-ai-api-gateway")]["spec"]["replicas"] == 1
+
+    # a fallback, not a preference: nothing about the trim or the size is persisted
+    persisted = _dotenv(tmp_path)
+    assert not {"RSYNC_CONNECTORS", "RSYNC_DEMO", "RSYNC_SIZE"} & persisted.keys(), persisted
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm not installed")
+def test_a_node_busier_than_gkes_defaults_gets_a_single_replica_install(tmp_path):
+    """An e2-standard-4 whose own add-ons take far more CPU than GKE's: trimming
+    connectors cannot reach it, because a connector asks 10m and BASE alone asks over
+    1 CPU. What fits is one replica of each front-end Deployment and a smaller
+    orchestrator CPU request."""
+    free_mem = E2_STANDARD_4[0] - GKE_SYSTEM_REQUESTS[0] - BUSY_ADDON_REQUESTS[0]
+    free_cpu = E2_STANDARD_4[1] - GKE_SYSTEM_REQUESTS[1] - BUSY_ADDON_REQUESTS[1]
     # the control: if the defaults or the lean set fitted here, this test would prove nothing
     assert _default_need()[1] > free_cpu and _lean_need()[1] > free_cpu, "the node is no longer too small"
-    assert _tight_need()[1] <= free_cpu, "the tight rung does not fit a 4-vCPU node"
+    assert _tight_need()[1] <= free_cpu and _tight_need()[0] <= free_mem, "the tight rung does not fit this node"
+    assert _default_need()[0] <= free_mem, "this node is meant to be short of CPU only"
 
     env, log = _fake_cluster(
-        tmp_path,
-        FAKE_NODES=_nodes(13622, 3920),
-        FAKE_PODS=(
-            "Running\\tkube-system\\t\\tn1\\t200Mi,100m;\\n"  # fluentbit-gke
-            "Running\\tkube-system\\t\\tn1\\t100Mi,13m;\\n"  # gke-metrics-agent
-            "Running\\tkube-system\\t\\tn1\\t110Mi,260m;\\n"  # kube-dns
-            "Running\\tkube-system\\t\\tn1\\t100Mi,100m;\\n"  # kube-proxy
-            "Running\\tkube-system\\t\\tn1\\t90Mi,47m;\\n"  # pdcsi-node + konnectivity
-        ),
+        tmp_path, FAKE_NODES=_nodes(*E2_STANDARD_4), FAKE_PODS=GKE_SYSTEM_PODS + BUSY_ADDON_POD
     )
     cp = _run(tmp_path, "--no-port-forward", **env)
     assert cp.returncode == 0, cp.stdout + cp.stderr
@@ -1033,7 +1168,7 @@ def test_a_single_four_vcpu_node_gets_an_install_that_fits(tmp_path):
     assert any(l.startswith("helm upgrade") for l in log.read_text().splitlines()), "it stopped instead of installing"
 
     # the proof is the rendered chart, not the message: what it is about to install fits
-    mem, cpu = _requested(_render(tmp_path))
+    mem, cpu = _requested(_render(tmp_path, tmp_path / "inst" / "size.generated.yaml"))
     assert cpu <= free_cpu and mem <= free_mem, f"it still asks for {(mem, cpu)} of {(free_mem, free_cpu)}"
 
     # and it is a fallback, not a new preference
@@ -1045,7 +1180,9 @@ def test_a_single_four_vcpu_node_gets_an_install_that_fits(tmp_path):
 def test_a_choice_the_user_made_is_never_trimmed(tmp_path):
     lean_mem, lean_cpu = _lean_need()
     mem, cpu = _default_need()
-    env, _ = _fake_cluster(tmp_path, FAKE_NODES=_nodes(lean_mem + 300, cpu + 500))
+    demo_mem = int(_script_var("DEMO_MEM_MIB"))
+    # room for the four chosen connectors, not for the demo warehouse beside them
+    env, _ = _fake_cluster(tmp_path, FAKE_NODES=_nodes(_need(4, demo=False)[0] + demo_mem // 2, cpu + 500))
     cp = _run(tmp_path, "--no-port-forward", RSYNC_CONNECTORS="postgresql,mongodb,mysql,stripe", **env)
     assert cp.returncode == 0, cp.stdout + cp.stderr
     assert _fleet_ids(tmp_path) == ["postgresql", "mongodb", "mysql", "stripe"]
@@ -1054,7 +1191,7 @@ def test_a_choice_the_user_made_is_never_trimmed(tmp_path):
     tmp2 = tmp_path / "second"
     tmp2.mkdir()
     # room for the two connectors but not for the demo warehouse beside them
-    env2, _ = _fake_cluster(tmp2, FAKE_NODES=_nodes(lean_mem + 100, cpu + 500))
+    env2, _ = _fake_cluster(tmp2, FAKE_NODES=_nodes(lean_mem + demo_mem // 2, cpu + 500))
     cp2 = _run(tmp2, "--no-port-forward", RSYNC_CONNECTORS="postgresql,mongodb", RSYNC_DEMO="true", **env2)
     assert cp2.returncode == 0, cp2.stdout + cp2.stderr
     assert _values(tmp2)["demo"]["enabled"] is True, "an explicit RSYNC_DEMO=true was overridden"
@@ -1086,7 +1223,10 @@ def test_what_other_pods_already_request_is_not_free(tmp_path):
     """The node is not empty: kube-system alone asks for ~300 MiB. Room for the chart's
     requests on an EMPTY node is not room on this one."""
     mem, cpu = _default_need()
-    nodes = _nodes(mem + 100, cpu + 100)
+    lean_mem, lean_cpu = _lean_need()
+    # the busy listing below asks 470 MiB / 200m: put the node where that much is the
+    # difference between the defaults fitting and only the lean set fitting
+    nodes = _nodes(mem + 470 - (mem - lean_mem) // 2, cpu + 200 - (cpu - lean_cpu) // 2)
     empty, _ = _fake_cluster(tmp_path, FAKE_NODES=nodes)
     assert "Installing a lean set" not in _run(tmp_path, "--no-port-forward", **empty).stdout
 
@@ -1130,7 +1270,7 @@ def test_a_pod_still_waiting_for_a_node_is_room_that_is_taken(tmp_path):
         tmp_path,
         FAKE_NODES=_nodes(mem + 100, cpu + 100),
         # Enough to put the defaults out of reach, not enough to break the lean rung.
-        FAKE_PODS="Pending\\tother\\tq\\t\\t300Mi,200m;\\n",  # no node yet
+        FAKE_PODS="Pending\\tother\\tq\\t\\t{}Mi,{}m;\\n".format(*_between_default_and_lean()),  # no node yet
     )
     cp = _run(tmp_path, "--no-port-forward", **env)
     assert cp.returncode == 0, cp.stdout + cp.stderr
@@ -1141,22 +1281,18 @@ def test_a_pod_still_waiting_for_a_node_is_room_that_is_taken(tmp_path):
 def test_capacity_is_measured_after_the_clusters_own_pods_are_up(tmp_path):
     """A node reports its allocatable the moment it registers; the DNS, CNI and
     metrics pods that occupy it land over the next half-minute. Measured inside that
-    window a 4-vCPU node reads ~200m too free -- enough to pick a rung that then sits
-    Pending. The reading has to wait for the cluster's own pods."""
-    free_cpu, free_mem = 3920 - 520, 13622 - 600
-    assert _lean_need()[1] > free_cpu, "the node is no longer too small for the lean rung"
-    assert _tight_need()[1] <= free_cpu, "the tight rung does not fit a 4-vCPU node"
-    settled = (
-        "Running\\tkube-system\\t\\tn1\\t200Mi,100m;\\n"
-        "Running\\tkube-system\\t\\tn1\\t100Mi,13m;\\n"
-        "Running\\tkube-system\\t\\tn1\\t110Mi,260m;\\n"
-        "Running\\tkube-system\\t\\tn1\\t100Mi,100m;\\n"
-        "Running\\tkube-system\\t\\tn1\\t90Mi,47m;\\n"
-    )
+    window a node reads hundreds of MiB too free -- enough to pick a rung that then
+    sits Pending. The reading has to wait for the cluster's own pods."""
+    free_mem = E2_STANDARD_2[0] - GKE_SYSTEM_REQUESTS[0]
+    free_cpu = E2_STANDARD_2[1] - GKE_SYSTEM_REQUESTS[1]
+    assert _lean_need()[0] > free_mem, "the node is no longer too small for the lean rung"
+    assert _tight_need()[0] <= free_mem and _tight_need()[1] <= free_cpu, "the tight rung does not fit this node"
+    early = (E2_STANDARD_2[0] - 100, E2_STANDARD_2[1] - 100)
+    assert _default_need()[0] <= early[0] and _default_need()[1] <= early[1], "the early reading no longer fits the defaults"
     env, _ = _fake_cluster(
         tmp_path,
-        FAKE_NODES=_nodes(13622, 3920),
-        FAKE_PODS=settled,
+        FAKE_NODES=_nodes(*E2_STANDARD_2),
+        FAKE_PODS=GKE_SYSTEM_PODS,
         FAKE_PODS_EARLY="Running\\tkube-system\\t\\tn1\\t100Mi,100m;\\n",  # DNS et al not up yet
         FAKE_SETTLE_AFTER="2",
         RSYNC_SETTLE_TIMEOUT_S="20",
@@ -1164,11 +1300,11 @@ def test_capacity_is_measured_after_the_clusters_own_pods_are_up(tmp_path):
     cp = _run(tmp_path, "--no-port-forward", **env)
     assert cp.returncode == 0, cp.stdout + cp.stderr
     assert "Waiting for the cluster's own system pods" in cp.stdout, cp.stdout
-    # The early listing leaves 3820m free, which the lean rung fits; the settled one
-    # leaves 3400m, which only the tight rung fits. Which rung fired says which
+    # The early listing leaves 5925 MiB free, which the defaults fit; the settled one
+    # leaves 4802 MiB, which only the tight rung fits. Which rung fired says which
     # reading was used.
     assert "single-replica" in cp.stdout, cp.stdout
-    mem, cpu = _requested(_render(tmp_path))
+    mem, cpu = _requested(_render(tmp_path, tmp_path / "inst" / "size.generated.yaml"))
     assert cpu <= free_cpu and mem <= free_mem, (mem, cpu)
 
 

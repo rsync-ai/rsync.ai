@@ -97,6 +97,9 @@ func FindExplorerDocuments(c *gin.Context) {
 		return
 	}
 	status, body := findDocumentsViaOrchestrator(c.Request.Context(), req.ConnectionID, connectorType, config, spec)
+	if status == http.StatusOK {
+		markWorkspaceExplored(c) // the Home checklist's last step (onboarding_explored.go)
+	}
 	c.JSON(status, body)
 }
 
@@ -151,6 +154,9 @@ func AggregateExplorerDocuments(c *gin.Context) {
 		*validators.DocumentAggregateSpec
 	}{connectorType, req.ConnectionID, config, spec}
 	status, body := documentToolViaOrchestrator(c.Request.Context(), "explorer-aggregate", "pipeline", payload)
+	if status == http.StatusOK {
+		markWorkspaceExplored(c)
+	}
 	c.JSON(status, body)
 }
 

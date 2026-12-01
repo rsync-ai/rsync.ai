@@ -610,13 +610,16 @@ def test_a_docs_only_pr_runs_no_filtered_job(path):
 
 
 def test_the_markdown_guards_the_llm_filter_dropped_run_unfiltered():
-    """The six that `docs/**`/`*.md` used to reach must be in the unfiltered job.
+    """The five that `docs/**`/`*.md` used to reach must be in the unfiltered job.
+
+    (There were six. test_doc_links_into_the_moat_are_delinked.py guarded links into
+    the AI connector generator the cut used to strip; v0.3.0 ships it, and the guard
+    went with the strip list.)
 
     Named explicitly so a removal from doc-links.yml fails here by name, not only
     as a subject-coverage case whose id says nothing about why it broke.
     """
     missing = {
-        "test_doc_links_into_the_moat_are_delinked.py",
         "test_no_doc_promises_a_silent_gateway_db_failure.py",
         "test_chart_ships_no_developer_scaffolding.py",
         "test_published_image_platforms_match_the_docs.py",

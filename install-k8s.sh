@@ -11,7 +11,8 @@ set -euo pipefail
 #
 #   1. writes  ~/rsync-ai-k8s/.env  -- generated secrets (chmod 600) plus every
 #      optional setting, commented out. Edit it and re-run to change anything.
-#   2. renders ~/rsync-ai-k8s/values.generated.yaml from that .env
+#   2. renders ~/rsync-ai-k8s/values.generated.yaml from that .env, and
+#      size.generated.yaml from RSYNC_SIZE (picked from the cluster if unset)
 #   3. runs    helm upgrade --install  (helm is downloaded and checksum-verified
 #      if you do not have it) and waits for the release to be ready
 #   4. prints how to open the UI; on a laptop it also opens the port-forwards
@@ -57,12 +58,12 @@ VALUES_FILE="values.generated.yaml"
 # run, so a chart change that moves these fails CI instead of the next user.
 # BASE includes the post-install hook pods (kafka-init, minio-mb, blob-staging-mb): they run after
 # every Deployment is up, and on a full node they are what stays Pending.
-BASE_MEM_MIB=8608
-BASE_CPU_M=3510
-CONNECTOR_MEM_MIB=96
-CONNECTOR_CPU_M=50
-DEMO_MEM_MIB=128
-DEMO_CPU_M=50
+BASE_MEM_MIB=4832
+BASE_CPU_M=1040
+CONNECTOR_MEM_MIB=80
+CONNECTOR_CPU_M=10
+DEMO_MEM_MIB=64
+DEMO_CPU_M=25
 # The in-cluster model: its server and its pull hook.
 OLLAMA_MEM_MIB=6272
 OLLAMA_CPU_M=1050
@@ -71,22 +72,45 @@ OLLAMA_CPU_M=1050
 # hold the defaults. Enough for the documented PG -> Mongo CDC path.
 LEAN_CONNECTORS="postgresql,mongodb"
 
-# The rung below lean. Trimming connectors cannot rescue a 4-vCPU node: BASE
-# alone asks 3510m, and a GKE e2-standard-4 has ~3920m allocatable with several
-# hundred more taken by kube-system DaemonSets, so the lean set's 3610m still
-# does not fit and its pods sit Pending. What does fit is one replica of each
+# The rung below lean, and the one a 2 vCPU / 8 GB node gets. A real GKE
+# e2-standard-2 has 1930m / 6025 MiB allocatable, and GKE's own system pods ask
+# 628m / 1223 MiB of it, which leaves 1302m / 4802 MiB: short of the default and
+# of the lean set by memory, and trimming connectors does not close that (a
+# connector asks 80 MiB, BASE alone 4832). What does fit is one replica of each
 # front-end Deployment (both default to 2) and a smaller CPU request for the
 # orchestrator. The chart sets no CPU limit anywhere, so a smaller CPU request
-# costs no achievable CPU -- only the guaranteed floor under contention. Memory
-# limits are untouched: the orchestrator's 2Gi is what tableConcurrency reads
-# itself against. Savings, re-measured every run by
-# test_install_k8s_defaults_work.py: api-gateway 2->1 (200m/384Mi), frontend
-# 2->1 (100m/256Mi), orchestrator cpu 500m->250m.
-TIGHT_ORCHESTRATOR_CPU="250m"
-TIGHT_MEM_MIB=640
-TIGHT_CPU_M=550
-# Set by fit_to_cluster when even the lean set does not fit; read by write_values.
+# costs no achievable CPU -- only the guaranteed floor under contention. This
+# rung changes requests only; the limits come from the size (see size_values):
+# an auto install that lands here is sized small, whose 1Gi orchestrator limit
+# is what tableConcurrency then reads itself against (two tables at once).
+# Savings, re-measured every run by test_install_k8s_defaults_work.py:
+# api-gateway 2->1 (50m/128Mi), frontend 2->1 (25m/128Mi), orchestrator cpu
+# 200m->100m.
+TIGHT_ORCHESTRATOR_CPU="100m"
+TIGHT_MEM_MIB=256
+TIGHT_CPU_M=175
+# Set by fit_to_cluster when even the lean set does not fit, or by RSYNC_SIZE=small;
+# read by estimate_need and write_values.
 TIGHT=false
+# Which rung fit_to_cluster settled on: default, lean, tight, short (nothing
+# fits), or unmeasured (render-only, or the nodes could not be read).
+FIT_RUNG=unmeasured
+# What measure_free read; zero until it runs (pick_size reads them only after).
+FREE_MEM_MIB=0
+FREE_CPU_M=0
+MIN_NODE_MEM_MIB=0
+# RSYNC_SIZE as resolved by pick_size, and the file write_size_values wrote.
+SIZE_PICKED=medium
+SIZE_VALUES_PATH=""
+
+# RSYNC_SIZE=auto picks large only on a cluster with this much free AFTER the
+# default install would fit, and only when its smallest node can hold large's
+# biggest limits: large raises limits, heaps and pools, never what a pod requests,
+# so the scheduler would not stop a 3Gi-limit pod landing on a 4 GiB node.
+LARGE_MIN_FREE_MEM_MIB=24576
+LARGE_MIN_FREE_CPU_M=6000
+LARGE_MIN_NODE_MEM_MIB=12288
+SIZE_VALUES_FILE="size.generated.yaml"
 # How long to wait for the cluster's OWN pods before measuring what is free.
 # Nothing is installed during this wait; see wait_for_system_pods.
 SETTLE_TIMEOUT_S="${RSYNC_SETTLE_TIMEOUT_S:-90}"
@@ -103,7 +127,7 @@ SETTLE_TIMEOUT_S="${RSYNC_SETTLE_TIMEOUT_S:-90}"
 # installable here.
 KNOWN_CONNECTORS="aws-s3:v1.0.0 azure-blob:v1.0.0 bigquery:v1.0.0 clickhouse:v1.0.0 databricks:v1.0.0 gcs:v1.0.0 github-rest:v1.0.0 google-sheets:v1.0.0 mongodb:v1.0.0 mysql:v1.0.0 notion-rest:v1.0.0 nse-india:v1.0.0 oracle:v1.0.0 postgresql:v1.0.0 redshift:v1.0.0 shopify-admin-graphql:v1.0.0 snowflake:v1.0.0 sqlserver:v1.0.0 stripe:v1.0.0 widgets-graphql:v1.0.0"
 # Enough for the two documented paths (PG -> Mongo CDC, and object storage) plus
-# MySQL, which is the third most asked-for source. ~0.5 GiB of requests.
+# MySQL, which is the third most asked-for source. ~0.4 GiB of requests.
 DEFAULT_CONNECTORS="postgresql,mysql,mongodb,aws-s3,gcs"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; BOLD='\033[1m'; NC='\033[0m'
@@ -343,6 +367,7 @@ load_settings() {
   EXTRA_VALUES="$(cfg RSYNC_EXTRA_VALUES)"
   WAIT_TIMEOUT="$(cfg RSYNC_WAIT_TIMEOUT 15m)"
   OPENAI_KEY="$(cfg OPENAI_API_KEY)"
+  SIZE="$(lower "$(cfg RSYNC_SIZE auto)")"
 
   # Kubernetes names, before they reach a command: a typo here is otherwise an
   # apiserver error three steps later that names neither this key nor the file.
@@ -351,6 +376,9 @@ load_settings() {
   [[ "$WAIT_TIMEOUT" =~ ^[0-9]+[smh]$ ]] || die "RSYNC_WAIT_TIMEOUT='${WAIT_TIMEOUT}' must look like 900s, 15m or 1h."
   case "$DEMO" in true|false) ;; *) die "RSYNC_DEMO must be true or false (got '${DEMO}')." ;; esac
   case "$LLM_PROVIDER" in openai|ollama) ;; *) die "RSYNC_LLM_PROVIDER must be openai or ollama (got '${LLM_PROVIDER}'). Any other provider: put it in RSYNC_EXTRA_VALUES." ;; esac
+  case "$SIZE" in auto|small|medium|large|custom) ;; *) die "RSYNC_SIZE must be auto, small, medium, large or custom (got '${SIZE}')." ;; esac
+  # A small install is a single-replica one wherever it runs, render-only included.
+  [[ "$SIZE" != small ]] || TIGHT=true
   local h
   for h in "$APP_HOST" "$API_HOST"; do
     [[ -z "$h" || "$h" =~ ^[A-Za-z0-9]([-A-Za-z0-9.]*[A-Za-z0-9])?$ ]] || die "'${h}' is not a valid hostname (RSYNC_APP_HOST / RSYNC_API_HOST)."
@@ -472,6 +500,14 @@ write_env_skeleton() {
 #RSYNC_CONNECTORS=postgresql,mysql,mongodb,aws-s3,gcs
 #RSYNC_DEMO=true                  # the sample-data try-it path
 
+# ── Size ─────────────────────────────────────────────────────────────────────
+# Memory limits, JVM heaps and connection pools, as one setting. auto picks
+# small on a node the size of 2 vCPU / 8 GB (one replica per front end, two
+# tables copied at once), large when the cluster has ~24 GiB and 6 CPUs free
+# with a 12 GiB+ node, medium otherwise. large is not yet measured on real load.
+# custom writes no sized values: set your own in RSYNC_EXTRA_VALUES.
+#RSYNC_SIZE=auto                  # auto | small | medium | large | custom
+
 # ── Images ───────────────────────────────────────────────────────────────────
 #RSYNC_IMAGE_REGISTRY=ghcr.io/rsync-ai     # a mirror, or your own registry
 #RSYNC_IMAGE_TAG=                          # default: the chart's own version
@@ -569,18 +605,24 @@ estimate_need() {
   if [[ "$LLM_PROVIDER" == "ollama" ]]; then
     NEED_MEM_MIB=$((NEED_MEM_MIB + OLLAMA_MEM_MIB)); NEED_CPU_M=$((NEED_CPU_M + OLLAMA_CPU_M))
   fi
+  if [[ "$TIGHT" == "true" ]]; then
+    NEED_MEM_MIB=$((NEED_MEM_MIB - TIGHT_MEM_MIB)); NEED_CPU_M=$((NEED_CPU_M - TIGHT_CPU_M))
+  fi
 }
 
 # What the scheduler can still hand out: the nodes' allocatable minus what is
 # already requested by every other pod (kube-system alone is ~300 MiB, and it is
 # exactly the gap that let an "8.5 GiB" install onto a node it did not fit).
 # This release's own pods are excluded: an upgrade replaces them. Sets
-# FREE_MEM_MIB / FREE_CPU_M; returns 1 when the nodes cannot be read.
+# FREE_MEM_MIB / FREE_CPU_M, and MIN_NODE_MEM_MIB (the smallest node's
+# allocatable memory, for pick_size); returns 1 when the nodes cannot be read.
 measure_free() {
   local nodes pods alloc used
   nodes="$(kc get nodes -o 'jsonpath={range .items[*]}{.status.allocatable.memory}{" "}{.status.allocatable.cpu}{"\n"}{end}' 2>/dev/null || true)"
   [[ -n "$nodes" ]] || return 1
-  alloc="$(printf '%s\n' "$nodes" | awk "${QTY_AWK}"' NF >= 2 { m += mib($1); c += milli($2) } END { printf "%d %d", m, c }')"
+  alloc="$(printf '%s\n' "$nodes" | awk "${QTY_AWK}"' NF >= 2 { x = mib($1); m += x; c += milli($2); if (!k || x < lo) lo = x; k = 1 } END { printf "%d %d %d", m, c, lo }')"
+  MIN_NODE_MEM_MIB="${alloc##* }"
+  alloc="${alloc% *}"
   # One line per pod that still holds a claim on the cluster: phase, namespace,
   # release label, node, then "memory,cpu;" for each container. Tab-separated: a
   # request may be empty. A pod with no node yet is counted, not skipped -- it is
@@ -610,7 +652,7 @@ need_fits() { (( FREE_MEM_MIB >= NEED_MEM_MIB && FREE_CPU_M >= NEED_CPU_M )); }
 # than it is. On a kind node pinned to a GKE e2-standard-4's headroom, free CPU
 # read 3700m five seconds after the cluster came up and 3600m at fifteen before
 # settling at its true 3400m at twenty-five -- and 3600m is enough to make the
-# lean rung's 3510m look like it fits, which is precisely the install that then
+# lean rung's 3510m (what the chart asked then) look like it fits -- the install that
 # sits Pending for fifteen minutes and fails. Waiting for the reading to stop
 # moving would not catch it (3600m held for ten seconds); what has to be waited
 # for is the workloads. Returns how many system pods the cluster still owes
@@ -657,11 +699,12 @@ fit_to_cluster() {
   local have="~$(gib "$FREE_MEM_MIB") GiB / $((FREE_CPU_M / 1000)) CPU free"
   local want="~$(gib "$NEED_MEM_MIB") GiB / $(( (NEED_CPU_M + 999) / 1000 )) CPU"
   if need_fits; then
+    FIT_RUNG=default
     info "Capacity: ${have} (this install requests ${want})"
     return 0
   fi
 
-  local was_connectors="$CONNECTORS" was_demo="$DEMO" was_fleet="$FLEET" was_need_mem="$NEED_MEM_MIB" was_need_cpu="$NEED_CPU_M"
+  local was_connectors="$CONNECTORS" was_demo="$DEMO" was_fleet="$FLEET" was_need_mem="$NEED_MEM_MIB" was_need_cpu="$NEED_CPU_M" was_tight="$TIGHT"
   local leaned=false
   [[ "$CONNECTORS_EXPLICIT" == "true" ]] || CONNECTORS="$LEAN_CONNECTORS"
   [[ "$DEMO_EXPLICIT" == "true" ]] || DEMO=false
@@ -670,6 +713,7 @@ fit_to_cluster() {
     estimate_need
     leaned=true
     if need_fits; then
+      FIT_RUNG=lean
       warn "This cluster has ${have}; the default install requests ${want}, so pods would stay Pending."
       echo "  Installing a lean set instead: connectors ${CONNECTORS}, demo ${DEMO} (requests ~$(gib "$NEED_MEM_MIB") GiB)."
       echo "  For the full default, add nodes and re-run this script, or choose your own set in ${INSTALL_DIR}/${ENV_FILE}"
@@ -678,15 +722,19 @@ fit_to_cluster() {
     fi
   fi
 
-  # Still short -- which is every 4-vCPU node, because the fleet is not what
-  # fills it. Collapse the two front-end Deployments to one replica each and
+  # Still short -- a node short of CPU rather than memory, because the fleet is
+  # not what fills it (a connector asks 10m). Collapse the two front-end Deployments to one replica each and
   # lower the orchestrator's CPU request before giving up: a cluster that
   # reaches this line would otherwise get Pending pods and a failed helm wait,
   # so there is no install here to regress. Not written to the .env -- the next
-  # run on a bigger cluster is the full default again.
-  TIGHT=true
-  NEED_MEM_MIB=$((NEED_MEM_MIB - TIGHT_MEM_MIB)); NEED_CPU_M=$((NEED_CPU_M - TIGHT_CPU_M))
-  if need_fits; then
+  # run on a bigger cluster is the full default again. RSYNC_SIZE=small already
+  # asked for this rung, so there is nothing left to take off.
+  if [[ "$TIGHT" != "true" ]]; then
+    TIGHT=true
+    NEED_MEM_MIB=$((NEED_MEM_MIB - TIGHT_MEM_MIB)); NEED_CPU_M=$((NEED_CPU_M - TIGHT_CPU_M))
+  fi
+  if [[ "$was_tight" != "true" ]] && need_fits; then
+    FIT_RUNG=tight
     warn "This cluster has ${have}; the default install requests ${want}, so pods would stay Pending."
     if [[ "$leaned" == "true" ]]; then
       echo "  Installing a lean, single-replica set instead: connectors ${CONNECTORS}, demo ${DEMO},"
@@ -700,7 +748,8 @@ fit_to_cluster() {
     return 0
   fi
 
-  TIGHT=false
+  FIT_RUNG=short
+  TIGHT="$was_tight"
   CONNECTORS="$was_connectors"; DEMO="$was_demo"; FLEET="$was_fleet"
   NEED_MEM_MIB="$was_need_mem"; NEED_CPU_M="$was_need_cpu"
   warn "This cluster has ${have}; this install requests ${want}."
@@ -777,6 +826,162 @@ preflight_cluster() {
   fi
 }
 
+# ─── Server size ─────────────────────────────────────────────────────────────
+# One table for every value that scales with the machine: memory limits, JVM
+# heaps, Redis maxmemory, Postgres max_connections and each service's Postgres
+# pool cap. install.sh carries this function verbatim
+# (llm-service/tests/test_install_size_profiles.py fails when the copies
+# differ). Here the memory ceilings become LIMITS, never requests: a size never
+# changes what the scheduler is asked for, so the capacity check above holds at
+# every size. Only the values that differ from medium are written, so medium is
+# the chart's own values.yaml (whose Kafka and Connect limits, 1Gi and 1536Mi,
+# sit below compose's: on Kubernetes a limit is a ceiling the node must honour,
+# and small keeps them). Each size's max_connections holds its pools times the
+# rendered replicas plus ~20: medium's two api-gateway replicas need 106, so
+# medium is 120 here and on Docker alike.
+size_values() {
+  # One row per knob: <variable> <small> <medium> <large>.
+  local col
+  case "$1" in small) col=2 ;; medium) col=3 ;; large) col=4 ;; *) return 1 ;; esac
+  awk -v c="$col" 'NF && $1 !~ /^#/ { print $1 "=" $c }' <<'SIZES'
+# variable                          small   medium  large
+RSYNC_ORCHESTRATOR_MEM_LIMIT        1g      2g      4g
+RSYNC_POSTGRES_MEM_LIMIT            1g      1g      2g
+RSYNC_POSTGRES_MAX_CONNECTIONS      100     120     200
+RSYNC_POSTGRES_SHARED_BUFFERS       128MB   128MB   512MB
+RSYNC_REDIS_MEM_LIMIT               768m    768m    1536m
+RSYNC_REDIS_MAXMEMORY               512mb   512mb   1gb
+RSYNC_KAFKA_MEM_LIMIT               1536m   1536m   2g
+RSYNC_KAFKA_HEAP_MIN                256m    256m    512m
+RSYNC_KAFKA_HEAP_MAX                512m    512m    1g
+RSYNC_CONNECT_MEM_LIMIT             2048m   2048m   3g
+RSYNC_CONNECT_HEAP_MIN              256M    256M    512M
+RSYNC_CONNECT_HEAP_MAX              768M    768M    1536M
+APIGW_DB_MAX_OPEN_CONNS             6       10      20
+APIGW_DB_MAX_IDLE_CONNS             3       4       5
+ORCHESTRATOR_DB_MAX_OPEN_CONNS      6       10      20
+ORCHESTRATOR_DB_MAX_IDLE_CONNS      3       4       5
+ADAPTER_DB_MAX_OPEN_CONNS           4       6       10
+ADAPTER_DB_MAX_IDLE_CONNS           2       3       4
+SINK_DB_MAX_OPEN_CONNS              6       10      10
+SINK_DB_MAX_IDLE_CONNS              3       5       5
+TEMPORAL_SQL_MAX_CONNS              6       6       12
+TEMPORAL_SQL_MAX_IDLE_CONNS         2       2       4
+TEMPORAL_SQL_VIS_MAX_CONNS          4       4       8
+TEMPORAL_SQL_VIS_MAX_IDLE_CONNS     2       2       4
+SIZES
+}
+
+# RSYNC_SIZE resolved to small, medium or large: the user's choice, else what
+# fit_to_cluster found. An install that needed the single-replica rung is small;
+# one with a large cluster's room to spare after the default fits is large;
+# anything else, render-only included, is medium. Nothing is written to the .env:
+# the next run on a different cluster picks again.
+pick_size() {
+  SIZE_PICKED="$SIZE"
+  if [[ "$SIZE" == custom ]]; then
+    info "Size: custom -- no sized values are written; set your own in RSYNC_EXTRA_VALUES."
+    return 0
+  fi
+  if [[ "$SIZE" != auto ]]; then
+    info "Size: ${SIZE} (RSYNC_SIZE)"
+    return 0
+  fi
+  case "$FIT_RUNG" in
+    tight) SIZE_PICKED=small ;;
+    default)
+      if (( FREE_MEM_MIB >= LARGE_MIN_FREE_MEM_MIB && FREE_CPU_M >= LARGE_MIN_FREE_CPU_M && MIN_NODE_MEM_MIB >= LARGE_MIN_NODE_MEM_MIB )); then
+        SIZE_PICKED=large
+      else
+        SIZE_PICKED=medium
+      fi ;;
+    *) SIZE_PICKED=medium ;;
+  esac
+  if [[ "$FIT_RUNG" == unmeasured ]]; then
+    info "Size: medium (auto; no cluster capacity was read). To pin one: RSYNC_SIZE=small|medium|large in ${INSTALL_DIR}/${ENV_FILE}"
+  else
+    info "Size: ${SIZE_PICKED} (auto, from the free capacity above). To pin one: RSYNC_SIZE=small|medium|large in ${INSTALL_DIR}/${ENV_FILE}"
+  fi
+}
+
+# The table as chart values: one "path<TAB>value" line per value, sorted so that
+# the paths sharing a parent are adjacent. A row with no chart value fails the
+# run, rather than a size that silently does not apply.
+size_chart_lines() {
+  size_values "$1" | awk -F= '
+    function mem(v) { sub(/g$/, "Gi", v); sub(/m$/, "Mi", v); return v }
+    $1 == "RSYNC_ORCHESTRATOR_MEM_LIMIT"    { print "orchestrator.resources.limits.memory\t" mem($2); next }
+    $1 == "RSYNC_POSTGRES_MEM_LIMIT"        { print "postgresql.resources.limits.memory\t" mem($2); next }
+    $1 == "RSYNC_POSTGRES_MAX_CONNECTIONS"  { print "postgresql.maxConnections\t" $2; next }
+    $1 == "RSYNC_POSTGRES_SHARED_BUFFERS"   { print "postgresql.sharedBuffers\t" $2; next }
+    $1 == "RSYNC_REDIS_MEM_LIMIT"           { print "redis.resources.limits.memory\t" mem($2); next }
+    $1 == "RSYNC_REDIS_MAXMEMORY"           { print "redis.maxmemory\t" $2; next }
+    $1 == "RSYNC_KAFKA_MEM_LIMIT"           { print "kafka.resources.limits.memory\t" mem($2); next }
+    $1 == "RSYNC_KAFKA_HEAP_MIN"            { kmin = $2; next }
+    $1 == "RSYNC_KAFKA_HEAP_MAX"            { kmax = $2; next }
+    $1 == "RSYNC_CONNECT_MEM_LIMIT"         { print "connectors.cdc.kafkaConnect.resources.limits.memory\t" mem($2); next }
+    $1 == "RSYNC_CONNECT_HEAP_MIN"          { cmin = $2; next }
+    $1 == "RSYNC_CONNECT_HEAP_MAX"          { cmax = $2; next }
+    $1 == "APIGW_DB_MAX_OPEN_CONNS"         { print "apiGateway.dbPool.maxOpenConns\t" $2; next }
+    $1 == "APIGW_DB_MAX_IDLE_CONNS"         { print "apiGateway.dbPool.maxIdleConns\t" $2; next }
+    $1 == "ORCHESTRATOR_DB_MAX_OPEN_CONNS"  { print "orchestrator.dbPool.maxOpenConns\t" $2; next }
+    $1 == "ORCHESTRATOR_DB_MAX_IDLE_CONNS"  { print "orchestrator.dbPool.maxIdleConns\t" $2; next }
+    $1 == "ADAPTER_DB_MAX_OPEN_CONNS"       { print "temporalAdapter.dbPool.maxOpenConns\t" $2; next }
+    $1 == "ADAPTER_DB_MAX_IDLE_CONNS"       { print "temporalAdapter.dbPool.maxIdleConns\t" $2; next }
+    $1 == "SINK_DB_MAX_OPEN_CONNS"          { print "connectors.cdc.sink.dbPool.maxOpenConns\t" $2; next }
+    $1 == "SINK_DB_MAX_IDLE_CONNS"          { print "connectors.cdc.sink.dbPool.maxIdleConns\t" $2; next }
+    $1 == "TEMPORAL_SQL_MAX_CONNS"          { print "temporal.sqlPool.maxConns\t" $2; next }
+    $1 == "TEMPORAL_SQL_MAX_IDLE_CONNS"     { print "temporal.sqlPool.maxIdleConns\t" $2; next }
+    $1 == "TEMPORAL_SQL_VIS_MAX_CONNS"      { print "temporal.sqlPool.visibilityMaxConns\t" $2; next }
+    $1 == "TEMPORAL_SQL_VIS_MAX_IDLE_CONNS" { print "temporal.sqlPool.visibilityMaxIdleConns\t" $2; next }
+    { print "install-k8s.sh: size_values row " $1 " has no chart value in size_chart_lines" > "/dev/stderr"; bad = 1 }
+    END {
+      if (bad) exit 1
+      print "kafka.heapOpts\t-Xms" kmin " -Xmx" kmax
+      print "connectors.cdc.kafkaConnect.heapOpts\t-Xms" cmin " -Xmx" cmax
+    }' | LC_ALL=C sort
+}
+
+# size.generated.yaml: the picked size's values that differ from medium, nested
+# into YAML. Layered after values.generated.yaml and before RSYNC_EXTRA_VALUES,
+# so a value the user sets there wins. medium and custom write an empty map.
+write_size_values() {
+  local file="${INSTALL_DIR}/${SIZE_VALUES_FILE}" med="" picked="" diff=""
+  if [[ "$SIZE_PICKED" != medium && "$SIZE_PICKED" != custom ]]; then
+    med="$(size_chart_lines medium)" || die "install-k8s.sh cannot map its size table to chart values (message above)."
+    picked="$(size_chart_lines "$SIZE_PICKED")" || die "install-k8s.sh cannot map its size table to chart values (message above)."
+    # Through the environment: BSD awk refuses a newline in a -v value.
+    diff="$(printf '%s\n' "$picked" | SIZE_MEDIUM_LINES="$med" awk -F'\t' '
+      BEGIN { n = split(ENVIRON["SIZE_MEDIUM_LINES"], rows, "\n"); for (i = 1; i <= n; i++) { split(rows[i], kv, "\t"); m[kv[1]] = kv[2] } }
+      m[$1] != $2')"
+  fi
+  {
+    echo "# Generated by install-k8s.sh on every run: the RSYNC_SIZE=${SIZE_PICKED} values that"
+    echo "# differ from the chart's own (medium). Edit RSYNC_SIZE in ${ENV_FILE}, or override a value"
+    echo "# in RSYNC_EXTRA_VALUES, which is layered after this file -- not this file."
+    if [[ -z "$diff" ]]; then
+      echo "{}"
+    else
+      printf '%s\n' "$diff" | awk -F'\t' '
+        function q(v) { if (v ~ /^[0-9]+$/) return v; gsub(/\\/, "\\\\", v); gsub(/"/, "\\\"", v); return "\"" v "\"" }
+        {
+          n = split($1, seg, ".")
+          c = 0
+          while (c < n - 1 && c < np && seg[c + 1] == prev[c + 1]) c++
+          for (i = c + 1; i <= n; i++) {
+            ind = ""
+            for (j = 1; j < i; j++) ind = ind "  "
+            if (i < n) print ind seg[i] ":"
+            else print ind seg[i] ": " q($2)
+          }
+          for (i = 1; i <= n; i++) prev[i] = seg[i]
+          np = n - 1
+        }'
+    fi
+  } > "$file"
+  SIZE_VALUES_PATH="$file"
+}
+
 # ─── values.generated.yaml ───────────────────────────────────────────────────
 
 write_values() {
@@ -804,10 +1009,10 @@ write_values() {
     echo "frontend:"
     echo "  apiUrl: $(yq "$API_URL")"
     echo "  publicUrl: $(yq "$APP_URL")"
-    # Set only when fit_to_cluster found that not even the lean set fits. These
-    # are the chart's defaults minus the headroom a small node cannot seat; the
-    # memory limits (and so the orchestrator's tableConcurrency) are untouched.
-    # RSYNC_EXTRA_VALUES is layered after this file, so a user's own number wins.
+    # Set when fit_to_cluster found that not even the lean set fits, or by
+    # RSYNC_SIZE=small. These are the chart's request defaults minus the headroom
+    # a small node cannot seat; the limits are the size's (size.generated.yaml).
+    # RSYNC_EXTRA_VALUES is layered after both files, so a user's own number wins.
     if [[ "$TIGHT" == "true" ]]; then
       echo "  replicaCount: 1"
       echo "apiGateway:"
@@ -881,6 +1086,7 @@ chart_args() {
 
 value_args() {
   printf '%s\n' "-f" "$VALUES_PATH"
+  if [[ -n "$SIZE_VALUES_PATH" ]]; then printf '%s\n' "-f" "$SIZE_VALUES_PATH"; fi
   if [[ -n "$EXTRA_VALUES" ]]; then printf '%s\n' "-f" "$EXTRA_VALUES"; fi
 }
 
@@ -1029,7 +1235,7 @@ finish() {
 }
 
 usage() {
-  sed -n '3,33p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,34p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 main() {
@@ -1061,11 +1267,14 @@ main() {
 
   load_settings
   if [[ "$RENDER_ONLY" != "true" ]]; then preflight_cluster; fi
+  pick_size
 
   section "Secrets and settings"
   ensure_secrets
   write_values
   info "Wrote ${VALUES_PATH}"
+  write_size_values
+  info "Wrote ${SIZE_VALUES_PATH}"
 
   render_check
   if [[ "$RENDER_ONLY" == "true" ]]; then

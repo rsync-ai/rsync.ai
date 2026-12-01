@@ -10,6 +10,7 @@ package agentgw
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,12 +46,16 @@ const (
 	maxToolDescription = 300
 	maxArgDescription  = 160
 
-	instructions = "rsync.ai moves data between databases, warehouses and SaaS tools. These tools read the " +
+	// instructions is what initialize returns when every tool is offered;
+	// instructionsHead + instructionsTail when generate_connector is not.
+	instructions     = instructionsHead + instructionsGenerate + instructionsTail
+	instructionsHead = "rsync.ai moves data between databases, warehouses and SaaS tools. These tools read the " +
 		"workspace's connections, schemas, pipelines, runs and models as the token's user sees them. They " +
 		"return metadata only: names, types, states, timestamps and error classes — no row values, samples, " +
-		"row counts or query text. Some tools write, each behind a scope on the token: " +
-		"generate_connector (connectors:generate) adds a connector to the catalog from a public API's " +
-		"OpenAPI document or docs; the model tools (models:write) create, schedule, run, pause and resume models; " +
+		"row counts or query text. Some tools write, each behind a scope on the token: "
+	instructionsGenerate = "generate_connector (connectors:generate) adds a connector to the catalog from a public API's " +
+		"OpenAPI document or docs; "
+	instructionsTail = "the model tools (models:write) create, schedule, run, pause and resume models; " +
 		"plan_pipeline (pipelines:plan) proposes a pipeline the person then creates in rsync.ai, as no token can; " +
 		"plan_workflow (workflows:write) drafts a report or data alert the person tests and turns on in rsync.ai, " +
 		"which may first run batch pipelines and refresh models in order, " +
@@ -364,11 +369,11 @@ func (s *Server) dispatch(c *gin.Context, raw json.RawMessage, calls *int) *rpcR
 	resp := &rpcResponse{JSONRPC: "2.0", ID: req.ID}
 	switch req.Method {
 	case "initialize":
-		resp.Result = s.initialize(req.Params)
+		resp.Result = s.initialize(c.Request.Context(), req.Params)
 	case "ping":
 		resp.Result = struct{}{}
 	case "tools/list":
-		resp.Result = map[string]any{"tools": s.toolList()}
+		resp.Result = map[string]any{"tools": s.toolList(c.Request.Context())}
 	case "tools/call":
 		*calls++
 		result, _, _, rerr := s.callTool(c, req.Params, *calls > 1)
@@ -402,7 +407,7 @@ func validID(id json.RawMessage) bool {
 	return false
 }
 
-func (s *Server) initialize(params json.RawMessage) map[string]any {
+func (s *Server) initialize(ctx context.Context, params json.RawMessage) map[string]any {
 	var p struct {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
@@ -415,13 +420,35 @@ func (s *Server) initialize(params json.RawMessage) map[string]any {
 		"protocolVersion": version,
 		"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 		"serverInfo":      map[string]any{"name": serverName, "title": "rsync.ai", "version": s.opts.Version},
-		"instructions":    instructions,
+		"instructions":    s.instructions(ctx),
 	}
 }
 
-func (s *Server) toolList() []map[string]any {
-	out := make([]map[string]any, 0, len(s.tools))
+// instructions are the server instructions for a request with ctx: they name
+// generate_connector only where it is listed.
+func (s *Server) instructions(ctx context.Context) string {
+	if t := s.byName["generate_connector"]; t != nil && !t.offeredIn(ctx) {
+		return instructionsHead + instructionsTail
+	}
+	return instructions
+}
+
+// offered is the tools listed for a request with ctx, in registry order.
+// tools/call still finds every tool: an unlisted one refuses on its own.
+func (s *Server) offered(ctx context.Context) []*Tool {
+	out := make([]*Tool, 0, len(s.tools))
 	for _, t := range s.tools {
+		if t.offeredIn(ctx) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func (s *Server) toolList(ctx context.Context) []map[string]any {
+	tools := s.offered(ctx)
+	out := make([]map[string]any, 0, len(tools))
+	for _, t := range tools {
 		out = append(out, map[string]any{
 			"name":        t.Name,
 			"title":       t.Title,
@@ -607,10 +634,11 @@ type ToolSpec struct {
 // The schema keeps only what every provider's tool format accepts (type,
 // description, enum, required, an array's items); the limits it leaves out
 // are still enforced, because Call checks arguments exactly as tools/call
-// does.
-func (s *Server) ToolSpecs() []ToolSpec {
-	out := make([]ToolSpec, 0, len(s.tools))
-	for _, t := range s.tools {
+// does. Like tools/list, it leaves out a tool this install does not offer.
+func (s *Server) ToolSpecs(ctx context.Context) []ToolSpec {
+	tools := s.offered(ctx)
+	out := make([]ToolSpec, 0, len(tools))
+	for _, t := range tools {
 		out = append(out, ToolSpec{Name: t.Name, Description: t.Description, InputSchema: objectSchema(t.Args, false), Guide: t.Guide})
 	}
 	return out

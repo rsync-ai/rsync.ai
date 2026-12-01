@@ -16,13 +16,15 @@ import { Card } from "@/components/ui/card"
 import { authFetch } from "@/lib/api/auth-fetch"
 import { readStatOrUnknown } from "@/lib/api/read-stat"
 import { captureWorkspace, onActiveWorkspaceChange } from "@/lib/workspace/active-workspace"
+import { hasAskedAQuestion } from "@/lib/onboarding/has-queried"
 import { Check, Database, ArrowRightLeft, Sparkles, Search, Wand2, Loader2, LucideIcon } from "lucide-react"
 
 export interface OnboardingCounts {
   sourceCount: number
   destinationCount: number
   pipelineCount: number
-  queryCount: number
+  /** Ever had a question of its data answered (Explorer SQL, a document find, or NL). */
+  hasQueried: boolean
 }
 
 // Shape of GET /api/v1/demo/status. `available` is false on cloud and on any
@@ -93,10 +95,11 @@ export function FirstRunOnboarding({ initial }: { initial: OnboardingCounts }) {
         pipelineCount: p ? (p.total ?? p.pipelines?.length ?? 0) : initial.pipelineCount,
         sourceCount: s ? (s.total ?? s.connections?.length ?? 0) : initial.sourceCount,
         destinationCount: d ? (d.total ?? d.connections?.length ?? 0) : initial.destinationCount,
-        // Step 4 = "ask a question of your data". queries_used is the NL→SQL
-        // query count (usage.go), which fires for CDC pipelines too — unlike a
-        // "successful execution", which CDC/streaming syncs never record.
-        queryCount: u ? (u.queries_used ?? 0) : initial.queryCount,
+        // Step 4 = "ask a question of your data": a one-time mark set by any
+        // answered question, SQL included, never the monthly NL→SQL meter
+        // (has-queried.ts). Like the other steps it fires for CDC pipelines too,
+        // unlike a "successful execution", which CDC/streaming syncs never record.
+        hasQueried: u ? hasAskedAQuestion(u) : initial.hasQueried,
       }
     } catch {
       /* keep SSR values on failure */
@@ -212,7 +215,7 @@ export function FirstRunOnboarding({ initial }: { initial: OnboardingCounts }) {
         desc: "Query the synced rows in natural language in the Explorer",
         href: "/explorer",
         cta: "Open Explorer",
-        done: counts.queryCount > 0,
+        done: counts.hasQueried,
       },
     ],
     [counts],
@@ -247,6 +250,14 @@ export function FirstRunOnboarding({ initial }: { initial: OnboardingCounts }) {
                 <span className="font-mono text-xs">{demo.destination_database ?? "demo"}</span> database that ships with this
                 stack, so you can build and run a real pipeline end to end — nothing to sign up for.
               </p>
+              {/* The seed deploys the sample-data and Postgres connector containers
+                  on first use, which takes about a minute on a small host. A bare
+                  spinner for that long reads as hung. */}
+              {seeding && (
+                <p role="status" className="mt-2 text-sm text-violet-700 dark:text-violet-300">
+                  Starting the sample-data and Postgres connectors. The first time takes about a minute.
+                </p>
+              )}
               {seedError && (
                 <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
                   {seedError}

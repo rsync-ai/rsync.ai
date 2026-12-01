@@ -1,3 +1,5 @@
+import fs from "node:fs"
+import path from "node:path"
 import { describe, expect, it } from "vitest"
 
 import { resolveWorkspaceSwitchTarget } from "../scoped-routes"
@@ -22,6 +24,44 @@ describe("resolveWorkspaceSwitchTarget", () => {
       href: "/connections",
       label: "connections",
     })
+  })
+
+  // Every dynamic [id] route under app/(dashboard) is a workspace-owned resource,
+  // and the table used to stop at three of them: switching workspace on a model,
+  // chart, dashboard, workflow, pipeline plan or dashboard proposal re-rendered
+  // the old id under the new workspace and 404'd. The sweep test below keeps the
+  // table and the route tree from drifting apart again.
+  it("redirects every other workspace-owned detail route", () => {
+    const cases: Array<[string, string, string]> = [
+      ["/models/abc-123", "/models", "models"],
+      ["/charts/abc-123", "/charts", "charts"],
+      ["/dashboards/abc-123", "/dashboards", "dashboards"],
+      ["/workflows/abc-123", "/workflows", "workflows"],
+      // Neither has a list of its own: a plan becomes a pipeline, a proposal a dashboard.
+      ["/pipeline-plans/abc-123", "/pipelines", "pipelines"],
+      ["/dashboard-proposals/abc-123", "/dashboards", "dashboards"],
+    ]
+    for (const [route, href, label] of cases) {
+      expect(resolveWorkspaceSwitchTarget(route), route).toEqual({ href, label })
+    }
+    // Their creation forms hold no id, so a switch leaves the half-filled form alone.
+    expect(resolveWorkspaceSwitchTarget("/charts/new")).toBeNull()
+    expect(resolveWorkspaceSwitchTarget("/dashboards/new")).toBeNull()
+    expect(resolveWorkspaceSwitchTarget("/workflows/new")).toBeNull()
+  })
+
+  it("covers every dynamic [id] route in the dashboard route tree", () => {
+    // The class guard: a new app/(dashboard)/<section>/[id] page that is not in
+    // the table fails here, instead of 404ing for the first user who switches.
+    const root = path.resolve(__dirname, "../../../app/(dashboard)")
+    const sections = fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && fs.existsSync(path.join(root, d.name, "[id]")))
+      .map((d) => d.name)
+    expect(sections.length).toBeGreaterThan(0)
+    for (const section of sections) {
+      expect(resolveWorkspaceSwitchTarget(`/${section}/abc-123`), `/${section}/[id]`).not.toBeNull()
+    }
   })
 
   it("covers nested pages under a detail route", () => {

@@ -1,6 +1,7 @@
 package agentgw
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -35,6 +36,11 @@ type Handlers struct {
 	// directly, not through get: it writes, and its refusals are typed
 	// (*handlers.GenerationRefusal), so the agent reads the real reason.
 	StartConnectorGeneration func(c *gin.Context, actor services.Actor, in handlers.GenerationInput) (*handlers.GenerationRun, error)
+	// GeneratorTakesURLs reports whether the generator installed here builds
+	// connectors from a URL. When it does not (the self-host build), the tool
+	// lists and the server instructions leave generate_connector out. nil
+	// means it does.
+	GeneratorTakesURLs func(ctx context.Context) bool
 
 	// The model tools' handlers (models.go). The writes go through do, and
 	// a refusal's own reason reaches the agent through explain.
@@ -109,6 +115,7 @@ func DefaultHandlers() Handlers {
 
 		GetConnectorGeneration:   handlers.GetConnectorGeneration,
 		StartConnectorGeneration: handlers.StartConnectorGeneration,
+		GeneratorTakesURLs:       handlers.GeneratorTakesURLs,
 
 		ListSavedQueries:             handlers.ListSavedQueries,
 		ListWorkspaceLayers:          handlers.ListWorkspaceLayers,
@@ -174,8 +181,15 @@ type Tool struct {
 	// Guide is the topic guide that holds the tool's rules (guides.go); its
 	// description ends by naming it. Empty only for read_guide itself.
 	Guide string
-	run   func(call *toolCall) (any, error)
+	// Offered reports whether tools/list, ToolSpecs and the server
+	// instructions name the tool on this install; nil means always. It only
+	// decides what is listed: a call to the tool runs, and refuses, as before.
+	Offered func(ctx context.Context) bool
+	run     func(call *toolCall) (any, error)
 }
+
+// offeredIn reports whether t is listed for a request with ctx.
+func (t *Tool) offeredIn(ctx context.Context) bool { return t.Offered == nil || t.Offered(ctx) }
 
 // Arg is one tool argument; the tool's JSON Schema is built from these.
 type Arg struct {
@@ -833,6 +847,12 @@ func registry(h Handlers) []*Tool {
 			OpenWorld:    true,
 			ResourceType: "connector_generation",
 			Output:       generationOut{},
+			// Where the generator cannot build from a URL into the shared
+			// catalog (the Helm chart's spec-only src.lifecycle.main), every
+			// call is refused: not listed there.
+			Offered: func(ctx context.Context) bool {
+				return h.GeneratorTakesURLs == nil || h.GeneratorTakesURLs(ctx)
+			},
 			run: func(call *toolCall) (any, error) {
 				if h.StartConnectorGeneration == nil {
 					return nil, &toolError{status: http.StatusServiceUnavailable, outcome: "unavailable",

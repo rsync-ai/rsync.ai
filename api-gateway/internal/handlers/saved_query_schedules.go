@@ -233,7 +233,14 @@ func normalizeUpstreamPolicy(scheduleType, policy string) (string, error) {
 // A backstop, not the cycle check: a loop is refused at write time by checkUpstreamCycle,
 // and this is for the loop that gets in some other way. The depth rides along on the
 // signal payload and on every model run, so each hop through Temporal adds to one count.
-const maxTriggerChainDepth = 8
+//
+// Being a backstop, it has to sit above the deepest chain a workspace really builds, or
+// it cuts one that is long without being circular. A chain started by a pipeline
+// rebuilds maxTriggerChainDepth+1 models. At 8 a real gold layer ten models below its
+// pipeline lost its last model every night (TestChainDepthBound_ADeepChainBelowAPipelineIsNotCut).
+// 16 leaves room for that and more, and still stops a ring that got stored anyway after
+// sixteen rebuilds.
+const maxTriggerChainDepth = 16
 
 // chainDepthExceeded is the bound itself, named so a test can walk a ring against it
 // without a database — the guard it fronts sits behind a live connection and a lookup.
@@ -2623,7 +2630,7 @@ func fireDownstreamModels(ctx context.Context, src modelRefreshSource) {
 	// about it; this is the backstop for the ring that check could not see — one closed
 	// between the check and the write by a concurrent edit, or by rows that predate the
 	// check. Neither replaces the other: a depth bound alone would let a two-model ring
-	// rebuild eight times before stopping, and a write-time check alone cannot bound a
+	// rebuild sixteen times before stopping, and a write-time check alone cannot bound a
 	// chain that is long without being circular.
 	if chainDepthExceeded(src.Depth) {
 		log.WithFields(log.Fields{

@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react"
 import type { Mock } from "vitest"
 
 import { Header } from "@/components/layout/Header"
+import { WorkspaceProvider } from "@/contexts/WorkspaceContext"
 import { authFetch } from "@/lib/api/auth-fetch"
 import { API_ENDPOINTS } from "@/lib/config/api"
 import { featureFlagsManager } from "@/config/features"
@@ -65,7 +66,7 @@ const FIXED = /(^|\s)([\w-]+:)*fixed(\s|$)/
 
 describe("header overlays", () => {
   it("nothing inside the blurred header is position: fixed, with the assistant panel open", async () => {
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
     const header = document.querySelector("header")!
     // Controls: the trap exists, and the panel is a fixed overlay, so a pass
     // below means it was rendered elsewhere, not that the probe can't see it.

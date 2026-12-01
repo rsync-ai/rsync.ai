@@ -453,7 +453,7 @@ func TestAgentGatewayHasNoSampleRowsTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	specs := gw.ToolSpecs()
+	specs := gw.ToolSpecs(context.Background())
 	if len(specs) == 0 {
 		t.Fatal("the agent gateway lists no tools; this test would pass on nothing")
 	}

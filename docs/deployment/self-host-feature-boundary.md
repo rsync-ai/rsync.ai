@@ -10,7 +10,7 @@ adapter and frontend images. The boundary is drawn in three places only:
 | Mechanism | Where | What it decides |
 |---|---|---|
 | Which compose file you run | `docker-compose.quickstart.yml` (22 services) vs `docker-compose.yml` (27) | which containers exist |
-| Which image artifact ships | `llm-service/oss-strip-list.txt` (20 entries) | which Python packages are inside the image |
+| Which image artifact ships | `llm-service/Dockerfile.community` (all of `src/`, less `llm-service/.dockerignore`) and `llm-service/Dockerfile.oss` (an allowlist of `COPY`s) | which Python packages are inside each image |
 | Feature flags, defaulting to the hosted behavior | `api-gateway/internal/config/features.go`, `plan_quota.go:70` | runtime behavior |
 
 There is no `if edition == …` branch anywhere. `RSYNC_EDITION` is cosmetic and has zero
@@ -33,6 +33,7 @@ Everything the product is for. These are on by default in
 | Ask rsync.ai (the in-app assistant) | on by default (`RSYNC_ASSISTANT_ENABLED`); needs a model key — see section B. It never sends a row value to the model on a self-hosted install — see the last section |
 | MCP agent gateway (`/api/agent/v1/mcp`, agent tokens) | on by default (`RSYNC_AGENT_GATEWAY_ENABLED`) |
 | Connector generation from an uploaded OpenAPI 3.x or Swagger 2.0 spec | no model and no outbound request — see below |
+| AI connector generation (from an API's docs URL, its name, or a GraphQL schema) | on a Docker Compose install; needs a model key — see section B and [below](#connector-generation-on-a-self-hosted-stack) |
 | Workspaces, members, roles, invites | **one workspace per install** (`RSYNC_SINGLE_WORKSPACE`): the first sign-up owns it, later users join it by invite, and a second workspace is refused — see the last section |
 | Direct SQL queries | unlimited and **not metered** in any edition |
 | Unlimited pipelines | see the quota section below |
@@ -47,6 +48,7 @@ Nothing here is disabled. The stack needs a value only you can provide.
 | Capability | You supply | Where |
 |---|---|---|
 | Ask rsync.ai | a Claude, ChatGPT or Gemini key | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY` on `llm-service`, or **Admin > Settings > AI models**, where a key overrides the environment's. With none, Ask answers `model_not_configured` (`api-gateway/internal/assistant/http.go:112`) |
+| AI connector generation | your own model: OpenAI or any OpenAI-compatible endpoint, Azure OpenAI, Groq, or a local Ollama model — not a Claude or Gemini key directly | the same `.env` settings as the row below, which the quickstart passes to the `tool-generator` container too; the generator reads the environment only, not **Admin > Settings > AI models**. With none, a docs or URL request answers 503 `llm_not_configured` (`llm-service/src/utils/llm_gate.py`) and spec upload still works |
 | LLM features (explorer, NL→SQL, planner) | an API key, **or** a local model — optional: with neither, these features answer `Set up an LLM first` and the rest of the stack works | `LLM_PROVIDER` (default `openai`; `none` to run without one), `AZURE_OPENAI_ENDPOINT`, `GROQ_API_KEY` with `LLM_PROVIDER=groq`, `OPENAI_BASE_URL` for Vertex AI or another OpenAI-compatible endpoint, or `docker-compose.ollama.yml` with `LLM_PROVIDER=ollama` for a fully offline stack. Order: [which LLM is used](self-hosting.md#which-llm-is-used) |
 | OAuth connectors (Google, GitHub, Slack, Salesforce, HubSpot) | **your own** client ID + secret, registered with that vendor | `${GOOGLE_CLIENT_ID:-}` etc. in `docker-compose.quickstart.yml` — all default empty, so the stack starts without them |
 | Outbound email (invites, notifications) | SMTP or Resend credentials | unset in quickstart; invites render a URL but do not send |
@@ -59,11 +61,11 @@ domain anyway, since the redirect URI is bound to the host.
 ## C. Not in a self-hosted stack
 
 Short list, and none of it is product function withheld on purpose — it is the hosted
-service's own operational plumbing.
+service's own operational plumbing, plus one Kubernetes limitation.
 
 | Absent | Why | Decided at |
 |---|---|---|
-| **AI connector generation** (a connector from a docs URL, API prose or a GraphQL schema) | the agentic generator is stripped from the image; generating from an uploaded OpenAPI spec stays | `llm-service/oss-strip-list.txt` |
+| **Connector generation on Kubernetes** (Helm chart) | the chart runs the smaller `connector-lifecycle` image, and each pod reads its own copy of the connector catalog, so a generated connector could reach no other service; to generate connectors, run a Docker Compose install — [details](#connector-generation-on-a-self-hosted-stack) | `deploy/helm/rsync-ai/templates/apps/generation.yaml` |
 | Monitoring UI's Infrastructure and Traces tabs | Infrastructure is an admin view of the platform's own workers across every workspace; Traces needs an observability backend, and this repo ships none | `features.go:85-88` — Infrastructure defaults `false`; Traces defaults to `isDevelopment()`, which quickstart makes false by pinning `ENVIRONMENT=production`. The pipeline page's Overview tiles stay on (`:70`) |
 | OpenTelemetry export and log shipping (`fluent-bit`) | neither default stack runs a collector or a log shipper, so `OTEL_ENABLED` defaults to `false` and `docker logs` is the log path; point `OTEL_EXPORTER_OTLP_ENDPOINT` at your own collector and set `OTEL_ENABLED=true` to export | `docker-compose.yml`, `docker-compose.quickstart.yml` |
 | Avro `schema-registry`, Temporal web UI + admin tools, MinIO lifecycle init, Docker socket proxy, connector FS init | hosted-only plumbing | services quickstart omits |
@@ -71,34 +73,54 @@ service's own operational plumbing.
 | Billing and plan quotas | `RSYNC_BILLING_ENFORCED=false` | `docker-compose.quickstart.yml:1520` |
 | The Usage panel (`/usage`, `/admin/usage`) | it reports plan, quota and trial numbers that a deployment enforcing no plans does not have; the flag defaults to whatever billing does, so it switches itself off | `features.go` → `resolveUsagePanel()`; set `FEATURE_USAGE_PANEL=true` to show it anyway |
 
-### Connector generation: what exactly is missing
+### Connector generation on a self-hosted stack
 
-Only the AI half. Generating from an uploaded spec works.
+**Docker Compose (`install.sh`, `docker-compose.quickstart.yml`): the full generator,
+since v0.3.0.** The container named `tool-generator` runs `ghcr.io/rsync-ai/llm-service-oss`
+with entrypoint `python -m src.agents.tool_generator.service`, the same generator the hosted
+service runs. It writes, tests and builds a connector from any of:
 
-In a self-hosted stack the container named `tool-generator` runs a **different program**:
-`ghcr.io/rsync-ai/connector-lifecycle` with entrypoint `python -m src.lifecycle.main`,
-not `src.agents.tool_generator.service`. It serves these routes:
-
-| Route | Self-hosted |
+| Input | Needs a model? |
 |---|---|
-| `GET /health` | ✅ |
+| An uploaded OpenAPI 3.x or Swagger 2.0 document | no: converted deterministically, with no outbound request |
+| An API's docs URL, its name, or a GraphQL schema | yes, your own (section B). Without one the request answers 503 `llm_not_configured` |
+
+The model is yours and so is the bill: nothing is sent to a model the operator did not
+configure. Every call goes through llm-service's egress guard, and a prompt carries the
+API's documentation and names, never your row data. Library docs from Context7 are
+optional (`docker compose --profile generate up -d` starts `context7-mcp`); without them
+the generator still reads the docs URL you give it.
+
+The **/connectors/generate** page shows the guided wizard, which reaches the generator
+through api-gateway (`POST /api/v1/connectors/generate` and the `/api/v1/tool-generator/*`
+proxy, `api-gateway/cmd/server/main.go:1214-1229`). Ask rsync.ai's `generate_connector` tool,
+also offered by the MCP agent gateway, generates from a URL you type; it is offered when the
+generator's `/health` says `generate_from_url` and `catalog_shared` are both `true`, as they
+are here (`api-gateway/internal/handlers/connector_generations.go:186-199`). The generated
+connector is saved as a new version in the shared `mcp_connectors` volume and built by
+`connector-deployer:5011`, the BuildKit-backed builder.
+
+**Kubernetes (Helm chart): spec upload only, and nothing is kept.** The chart's
+`tool-generator` runs the smaller `ghcr.io/rsync-ai/connector-lifecycle` image, entrypoint
+`python -m src.lifecycle.main` (`deploy/helm/rsync-ai/templates/apps/generation.yaml`):
+
+| Route | Helm |
+|---|---|
+| `GET /health` | ✅ — reports `generate_from_url: false`, `catalog_shared: false` |
 | `GET /version` | ✅ |
 | `POST /v1/deploy` (build + start a connector container) | ✅ — requires `X-Internal-Secret` |
-| `POST /v1/generate` | ✅ deterministic: an OpenAPI 3.x or Swagger 2.0 document in, a connector out, with no model call and no outbound request. A spec URL, docs, GraphQL or a discovery session is refused with a 400 that says why (`llm-service/src/lifecycle/scaffold_routes.py`) |
+| `POST /v1/generate` | an OpenAPI 3.x or Swagger 2.0 document only; a docs URL, GraphQL or a discovery session is refused with a 400 that says why (`llm-service/src/lifecycle/scaffold_routes.py`) |
 
-`POST /v1/deploy` is deliberately kept: the Go data plane calls it on every self-heal and
-just-in-time connector build, so stripping it would break CDC recovery. Only the
-*generation* half is absent. (A second, separate service also serves a deploy route —
-`connector-deployer:5011`, `POST /v1/deploy` and `/v1/undeploy`, the BuildKit-backed
-builder. It ships self-hosted too.)
+The chart also sets `RSYNC_CONNECTOR_CATALOG_SHARED=false`, because each pod reads its own
+copy of the connector catalog: a connector saved in one would reach no other service and be
+gone at its next restart, so saving is refused instead of reported as a success
+(`llm-service/src/agents/tool_generator/deployment/service.py`). `generate_connector` is
+not offered there either, and a call to it is refused with `upload_spec_required`. To
+generate connectors, run a Docker Compose install; on Kubernetes, write the connector by
+hand: see the [connector developer guide](../connectors/developer-guide.md).
 
-The api-gateway route `POST /api/v1/connectors/generate`
-(`api-gateway/cmd/server/main.go:1209`) proxies to it, so the **/connectors/generate** page takes
-an uploaded spec. Ask rsync.ai's `generate_connector` tool, which generates from a URL, refuses on
-this image with `upload_spec_required` and points at that page
-(`api-gateway/internal/handlers/connector_generations.go:190-192`). For an API with no OpenAPI
-spec, write the connector by hand: see the
-[connector developer guide](../connectors/developer-guide.md).
+`POST /v1/deploy` is served by both images: the Go data plane calls it on every self-heal
+and just-in-time connector build, so CDC recovery needs it.
 
 ## Quotas and limits
 

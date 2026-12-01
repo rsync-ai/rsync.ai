@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 
 	_ "github.com/rsync-ai/shared/pgdriver"
 	log "github.com/sirupsen/logrus"
@@ -54,6 +55,9 @@ func Init() error {
 	}
 	db.SetMaxOpenConns(maxOpen)
 	db.SetMaxIdleConns(maxIdle)
+	// Same idle timeout as the gateway and the orchestrator: an idle stack should
+	// not keep maxIdle connections pinned on a Postgres it shares with Temporal.
+	db.SetConnMaxIdleTime(1 * time.Minute)
 
 	log.WithFields(log.Fields{
 		"host":   host,

@@ -1,8 +1,8 @@
 """``POST /v1/generate`` in the community edition: one contract, two handlers.
 
 Stage 2 of the scaffolder promotion. Stage 1 (#970) moved the deterministic
-renderer -- OpenAPI document in, connector out, no model call -- onto the shipped
-side of the moat boundary and gave it a CLI. It was still unreachable over HTTP,
+renderer -- OpenAPI document in, connector out, no model call -- into the slim
+connector-lifecycle image and gave it a CLI. It was still unreachable over HTTP,
 so a self-hosted user could only use it by exec'ing into a container. This suite
 covers the route that closes that: ``src/lifecycle/scaffold_routes.py``, mounted
 by the community entrypoint at the SAME path the cloud service serves.
@@ -18,7 +18,7 @@ api-gateway forwards stops being read by one of the two handlers. The first
 group below is what keeps the copy from coming back.
 
 WHY THE REFUSAL BODIES ARE ASSERTED FIELD BY FIELD. A refusal here is the normal
-answer to a common request -- the community service cannot read prose docs or
+answer to a common request -- the connector-lifecycle service cannot read prose docs or
 introspect GraphQL -- so the sentence explaining that is the feature, and three
 independent readers have to receive it:
 
@@ -40,10 +40,11 @@ WHY THERE IS AN IMAGE-TREE GROUP AT THE BOTTOM. The route is only delivered if i
 is reachable in the image the quickstart pulls. ``Dockerfile.oss`` is an
 allowlist, so a subtree that is needed but not COPY'd is silently absent rather
 than loudly leaked, and nothing about that is visible in a source-tree test.
-``test_community_image_can_scaffold.py`` asks the same question of the OTHER
-image and the OTHER entrypoint (``Dockerfile.community`` + the scaffolder CLI);
-this group asks it of ``Dockerfile.oss`` + the HTTP route, which is the artifact
-``docker-compose.quickstart.yml`` runs as ``tool-generator``.
+``test_lifecycle_image_can_scaffold.py`` asks the same question of the same
+image through the OTHER entrypoint (the scaffolder CLI, plus a per-module import
+walk); this group asks it through the HTTP route. ``Dockerfile.oss`` is the
+artifact the Helm chart runs as ``tool-generator``. (The quickstart runs the full
+AI generator from ``Dockerfile.community`` under that name since v0.3.0.)
 
 THE IMPORT SPELLING IS ``src.…`` THROUGHOUT, deliberately. ``scaffold_routes``
 imports the contract as ``src.agents.tool_generator.contracts.generate_v1``;
@@ -68,7 +69,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from _cut_collection import tree_is_intact
 from src.agents.tool_generator.contracts import generate_v1 as contract
 from src.lifecycle.scaffold_routes import scaffold_router
 
@@ -169,11 +169,6 @@ def test_the_wire_contract_is_defined_exactly_once(model):
 )
 def test_both_handlers_import_the_contract_rather_than_restating_it(handler):
     """Each handler must reach the shared module by an import, not by a class body."""
-    if not os.path.exists(handler) and not tree_is_intact():
-        # The agentic handler is the moat half; the public cut strips it, so the
-        # community tree has one handler to check, not two. In the private tree a
-        # missing handler is still a failure.
-        pytest.skip("handler stripped by the public cut (llm-service/oss-strip-list.txt)")
     tree = _parse(handler)
 
     redefined = [
@@ -198,12 +193,12 @@ def test_both_handlers_import_the_contract_rather_than_restating_it(handler):
     )
 
 
-def test_the_contract_module_imports_nothing_the_community_image_strips():
+def test_the_contract_module_imports_nothing_the_lifecycle_image_leaves_out():
     """Its whole value is being importable in both images.
 
     ``contracts/`` is COPY'd by ``Dockerfile.oss``; ``agents/``, ``config/`` and
-    ``utils/`` are not. An import added here later would break the community
-    service at BOOT, which is the loudest possible place and the latest possible
+    ``utils/`` are not. An import added here later would break the lifecycle
+    service (the Helm chart's tool-generator) at BOOT, which is the loudest possible place and the latest possible
     one -- after publish.
     """
     allowed = {"typing", "pydantic", "__future__"}
@@ -228,10 +223,10 @@ def test_the_contract_module_imports_nothing_the_community_image_strips():
 
 
 def test_the_deterministic_handler_does_not_compute_a_quality_tier():
-    """``quality_tier`` is the cloud fast path's word, and its definition is stripped.
+    """``quality_tier`` is the AI generator's word, and the lifecycle image lacks it.
 
-    ``agents/session_fast_path.py`` computes one from spec attributes and does
-    not ship in the community image. Restating the rule here would be a second
+    ``agents/session_fast_path.py`` computes one from spec attributes and is not
+    COPY'd by ``Dockerfile.oss``. Restating the rule here would be a second
     definition of the same word -- the copied-contract defect one directory over.
     The frontend already guards on the field being absent, so leaving it unset is
     the honest answer rather than a gap.
@@ -247,7 +242,7 @@ def test_the_deterministic_handler_does_not_compute_a_quality_tier():
 
     assert not hits, (
         f"scaffold_routes.py sets quality_tier at line(s) {hits}. The rule that "
-        "computes it lives in a module this image strips, so a value set here is a "
+        "computes it lives in a module this image leaves out, so a value set here is a "
         "second definition of the cloud's word."
     )
 
@@ -469,8 +464,8 @@ def test_a_dry_run_renders_a_connector_and_writes_nothing(client, tmp_path):
     assert body["operation_count"] == 1, "the item route should fold into /widgets"
 
     assert body["quality_tier"] is None, (
-        "quality_tier came back set; the module that defines it is stripped from "
-        "this image"
+        "quality_tier came back set; the module that defines it is not in the "
+        "lifecycle image"
     )
     assert body["metadata"]["generation_mode"] == "deterministic_openapi"
     assert body["code_preview"], "no code was rendered"
@@ -617,7 +612,7 @@ res = TestClient(entrypoint.app).post(
     json={"api_name": "widget_api", "openapi_spec": spec, "save_artifacts": False},
 )
 body = res.json()
-moat = sorted(
+ai_generator = sorted(
     name for name in sys.modules
     if name.startswith("src.agents.tool_generator.")
     and name.split(".")[3] in ("agents", "config", "utils", "harness", "mock_server")
@@ -628,7 +623,7 @@ print("PROBE " + json.dumps({
     "status": body.get("status"),
     "class_name": body.get("class_name"),
     "error_message": body.get("error_message"),
-    "moat_modules": moat,
+    "ai_generator_modules": ai_generator,
     # The generate page's discovery probe, when the caller names one.
     "probe_status": (
         TestClient(entrypoint.app).get(sys.argv[1]).status_code if len(sys.argv) > 1 else None
@@ -641,7 +636,7 @@ def _oss_copy_sources():
     """Source paths named by Dockerfile.oss COPY lines.
 
     Same parse as the boundary guard's, kept local for the same reason
-    `test_community_image_can_scaffold.py` keeps its own: a regex loosened for
+    `test_lifecycle_image_can_scaffold.py` keeps its own: a regex loosened for
     one file's benefit must not quietly change another file's subject.
     """
     srcs = []
@@ -673,7 +668,7 @@ def _materialise(dest):
 
 
 def _probe(tree, *argv):
-    """`env -i`-equivalent: no inherited PYTHONPATH can put the stripped tree back."""
+    """`env -i`-equivalent: no inherited PYTHONPATH can put the full tree back."""
     return subprocess.run(
         [sys.executable, "-c", _ROUTE_PROBE, *argv],
         cwd=tree,
@@ -710,9 +705,10 @@ def oss_image_tree(tmp_path_factory):
 def test_the_lifecycle_image_serves_a_generate_request(oss_image_tree):
     """The delivery claim, against the allowlist rather than the source tree.
 
-    A moat module missing from the image is what makes this different from the
-    in-process tests above: those run against the full checkout, where every
-    stripped path is present and an accidental dependency on one is invisible.
+    An AI-generator module missing from the image is what makes this different
+    from the in-process tests above: those run against the full checkout, where
+    every module is present and an accidental dependency on one is invisible.
+    Dockerfile.oss leaves them out because they need the full requirements.txt.
     """
     proc = _probe(oss_image_tree)
     result = _probe_result(proc)
@@ -726,10 +722,10 @@ def test_the_lifecycle_image_serves_a_generate_request(oss_image_tree):
     assert result["http_status"] == 200, result
     assert result["status"] == "completed_dry_run", result
     assert result["class_name"] == "WidgetApiConnector", result
-    assert not result["moat_modules"], (
-        "the community entrypoint loaded moat modules: "
-        f"{result['moat_modules']}. They are absent from the image, so this would "
-        "be a boot failure there."
+    assert not result["ai_generator_modules"], (
+        "the lifecycle entrypoint loaded AI-generator modules: "
+        f"{result['ai_generator_modules']}. They are absent from the image, so this "
+        "would be a boot failure there."
     )
 
 
@@ -740,9 +736,10 @@ def test_the_lifecycle_image_serves_a_generate_request(oss_image_tree):
 # frontend/src/app/(dashboard)/connectors/generate/page.tsx asks the service for
 # DISCOVERY_PROBE_PATH and offers the OpenAPI upload screen only on a 404. That
 # is a capability probe, not an edition flag, so it is right only while the path
-# is one this image does NOT serve and the cloud service DOES. If the community
-# entrypoint grew the route, self-hosters would get a wizard that cannot run; if
-# the cloud one lost it, cloud users would silently get the upload screen.
+# is one this image does NOT serve and the full generator DOES. If the lifecycle
+# entrypoint (the Helm chart's) grew the route, a Helm install would get a wizard
+# that cannot run; if the full generator lost it, cloud and Docker self-host
+# users would silently get the upload screen.
 
 # Joined from REPO_ROOT, one segment per argument, so
 # test_ci_filter_covers_every_guard_subject.py can read it as this guard's
@@ -766,9 +763,9 @@ def test_the_generate_page_probe_is_answered_404_by_this_image(oss_image_tree):
     # Vacuity guard: the same app did answer the route it does serve.
     assert result["http_status"] == 200, result
     assert result["probe_status"] == 404, (
-        f"the community lifecycle image answers {probe_path} with "
+        f"the lifecycle image (Dockerfile.oss) answers {probe_path} with "
         f"{result['probe_status']}, not 404, so the generate page would show "
-        "self-hosters the discovery wizard, which this image cannot run"
+        "a Helm install the discovery wizard, which this image cannot run"
     )
 
 
@@ -806,8 +803,6 @@ def test_the_generate_page_probe_names_a_route_the_cloud_service_serves():
     GET /v1/discover/{session_id}, which matches it first, so the cloud service
     answers it 404 too. A declared-only check would accept that path.
     """
-    if not os.path.exists(DISCOVERY_ROUTES) and not tree_is_intact():
-        pytest.skip("discovery_routes.py stripped by the public cut (llm-service/oss-strip-list.txt)")
     routes = _declared_routes(DISCOVERY_ROUTES)
     assert ("post", "/v1/discover") in routes, (
         "the discovery module no longer declares POST /v1/discover; this parse is "

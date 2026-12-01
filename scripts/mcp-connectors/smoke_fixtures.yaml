@@ -1,0 +1,118 @@
+# Connector smoke-test matrix
+# =============================
+# Serialized candidate-connector table for the Tier-2 smoke driver
+# (scripts/mcp-connectors/generate_and_smoke.py). Each row is one connector the
+# harness will exercise: generate-from-spec -> deploy -> test_connection ->
+# fetch sample rows -> assert the generated capability matches `expect`.
+#
+# Row schema
+# ----------
+#   name:        connector id (snake/kebab; used for container name + reports)
+#   protocol:    rest | graphql | openapi | db
+#   protected:   true  -> NEVER regenerated (CLAUDE.md); tested via the already
+#                         deployed container only.
+#   spec:        ONE of:
+#     openapi_spec_url: <url>        # REST/OpenAPI — fetched + forwarded to /v1/generate
+#     inline_spec: { ...openapi... } # REST — inline OpenAPI 3 doc (no network)
+#     graphql_endpoint: <url>        # GraphQL — introspected
+#     deployed_only: true            # skip generation; drive the live container
+#   expect:      the capability the docs SHOULD yield (the conformance oracle):
+#     source / destination: bool
+#     auth: none|apikey_header|apikey_query|bearer|basic|custom_header|
+#           oauth2|oauth2_authcode|oauth2_clientcreds|session
+#     pagination: bool
+#   xfail:       assertions expected to FAIL today (recorded green-when-failing),
+#                so the matrix documents known gaps instead of flaking. e.g.
+#                [test_connection] for oauth2 grants the runtime can't issue yet.
+#
+# The first block targets connectors that are ALREADY DEPLOYED in this stack, so
+# the driver can prove test_connection + sample-fetch immediately. The second
+# block exercises the generate-from-spec path (needs egress to the spec URLs).
+
+connectors:
+  # --- already-deployed: drive the live container (no generation) ----------
+  - name: github-rest
+    protocol: rest
+    spec: { deployed_only: true }
+    expect: { source: true, destination: true, auth: bearer, pagination: true }
+
+  - name: shopify-admin-graphql
+    protocol: graphql
+    protected: true
+    spec: { deployed_only: true }
+    expect: { source: true, destination: true, auth: custom_header, pagination: true }
+
+  - name: postgresql
+    protocol: db
+    protected: true
+    spec: { deployed_only: true }
+    expect: { source: true, destination: true, auth: basic, pagination: false }
+
+  # --- generate-from-inline-spec: offline, deterministic -------------------
+  - name: widgets-readonly
+    protocol: rest
+    spec:
+      inline_spec:
+        openapi: "3.0.0"
+        info: { title: Widgets, version: "1.0.0" }
+        servers: [{ url: "https://api.example.test/v1" }]
+        paths:
+          /widgets:
+            get: { responses: { "200": { description: ok } } }
+          /widgets/{id}:
+            get: { responses: { "200": { description: ok } } }
+    expect: { source: true, destination: false, auth: none, pagination: false }
+
+  - name: widgets-crud
+    protocol: rest
+    spec:
+      inline_spec:
+        openapi: "3.0.0"
+        info: { title: WidgetsRW, version: "1.0.0" }
+        servers: [{ url: "https://api.example.test/v1" }]
+        paths:
+          /widgets:
+            get: { responses: { "200": { description: ok } } }
+            post: { responses: { "201": { description: created } } }
+          /widgets/{id}:
+            get: { responses: { "200": { description: ok } } }
+            patch: { responses: { "200": { description: updated } } }
+            delete: { responses: { "204": { description: deleted } } }
+    expect: { source: true, destination: true, auth: none, pagination: false }
+
+  # oauth2 client-credentials: exercises the runtime grant gap (service.py:1161
+  # hardcodes authorization_code) -> test_connection is expected to fail today.
+  - name: widgets-oauth2-cc
+    protocol: rest
+    spec:
+      inline_spec:
+        openapi: "3.0.0"
+        info: { title: WidgetsCC, version: "1.0.0" }
+        servers: [{ url: "https://api.example.test/v1" }]
+        components:
+          securitySchemes:
+            oauth2cc:
+              type: oauth2
+              flows:
+                clientCredentials:
+                  tokenUrl: "https://auth.example.test/token"
+                  scopes: {}
+        security: [{ oauth2cc: [] }]
+        paths:
+          /widgets:
+            get: { responses: { "200": { description: ok } } }
+            post: { responses: { "201": { description: created } } }
+    expect: { source: true, destination: true, auth: oauth2_clientcreds, pagination: false }
+    xfail: [test_connection]
+
+  # --- generate-from-spec-url: needs network egress to the spec host -------
+  # Verify each URL resolves before a live run; apis.guru mirrors many vendors.
+  - name: stripe-rest
+    protocol: rest
+    spec: { openapi_spec_url: "https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json" }
+    expect: { source: true, destination: true, auth: bearer, pagination: true }
+
+  - name: asana-rest
+    protocol: rest
+    spec: { openapi_spec_url: "https://raw.githubusercontent.com/Asana/openapi/master/defs/asana_oas.yaml" }
+    expect: { source: true, destination: true, auth: bearer, pagination: true }

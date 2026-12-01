@@ -12,6 +12,55 @@ All notable changes to rsync.ai are documented in this file.
 Changes since the last release. They move under a version heading when that version
 is tagged.
 
+Everything since v0.2.0. The AI connector generator, the one part v0.2.0 left out, now
+ships in this repository, and the stack sizes itself to the server it runs on.
+
+### ✨ Added
+- **AI connector generation on a Docker Compose install.** Generate an MCP connector from
+  an API's docs URL, its name, or a GraphQL schema: the `tool-generator` service writes it
+  and builds its image. It uses your own model: OpenAI or any
+  OpenAI-compatible endpoint, Azure OpenAI, Groq, or a local Ollama model, set in `.env`.
+  Without one, a docs or URL request answers `503 llm_not_configured`, and generating from an
+  uploaded OpenAPI or Swagger spec still works with no model and no outbound request. On
+  Kubernetes the Helm chart keeps the spec-only service; see
+  `docs/deployment/self-host-feature-boundary.md`.
+- **`RSYNC_SIZE` = `small` | `medium` | `large` | `custom` | `auto`** (the default) in
+  `install.sh` and `install-k8s.sh`. `auto` picks from the machine or the cluster: `small` at
+  2 vCPU or under 12 GiB, `large` at 8+ vCPU and 30+ GiB. A size sets memory limits, JVM
+  heaps, Redis `maxmemory`, each service's Postgres pool and Postgres `max_connections`.
+  `large` is not yet measured. An existing `.env` that already sets one of those values is
+  kept and recorded as `custom`.
+
+### ⚡ Changed
+- **The idle stack fits one 2 vCPU / 8 GB node.** Kafka's JVM health check runs only until
+  the broker first passes; Redis-polling workers wait for a wake-up instead of scanning ten
+  times a second; Postgres pools are capped; Kafka Connect's internal topics use 5 and 1
+  partitions, not 25 and 5. The Helm chart requests 1115m CPU and 5296Mi memory, down from
+  3735m and 9024Mi.
+- **`medium` Postgres takes 120 connections**, enough for the chart's two api-gateway
+  replicas.
+- **First run:** `install.sh` keeps waiting while a health check is still starting and says
+  "Still starting" rather than "Unhealthy", and no longer lists finished init containers as
+  not running. Sign-up on a one-workspace install asks only for what it uses.
+
+### 🐛 Fixed
+- **Every long-running service in `docker-compose.yml` restarts after a crash**
+  (`restart: unless-stopped`), as the quickstart compose already did.
+- **Switching or renaming a workspace refreshes every page.** The header shows the new name,
+  and a detail page returns to its list on a switch.
+- **A chain of SQL models started by a pipeline rebuilds up to 17 models**, up from 9, so a
+  deep gold layer is no longer cut with `chain_depth_exceeded`.
+- **The `nse-india` connector follows NSE's move of its API to `www.nseindia.in`.** Every
+  other cross-host redirect is still refused.
+- **Home's first-run checklist goes away once you have queried your data.** Its last step
+  read the monthly natural-language query count, so SQL run in the Explorer never ticked it
+  and a new month brought the checklist back. It now ticks on any answered question (SQL in
+  the Explorer, a document find, or a natural-language question) and stays ticked.
+
+### 🔒 Security
+- `gorilla/websocket` at the fixed commit for GO-2026-6278 in api-gateway.
+- Next.js 16.4.3 → 16.4.6 in the frontend.
+
 ## [0.2.0] - 2026-11-12
 
 Everything since v0.1.8. The whole product now ships in this repository and is free to run

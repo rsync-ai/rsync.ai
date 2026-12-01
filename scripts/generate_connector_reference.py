@@ -26,11 +26,10 @@ obvious spelling is wrong:
    provider, so copying the field would print a capability the product refuses
    to offer. The allowlist is read from `capability_rules.yaml`, the file the
    Go map names as its own source of truth, rather than hardcoded a third time.
-   That file is stripped from the public tree by `llm-service/oss-strip-list.txt`
-   while THIS script ships (docs/connectors/reference.md:9 tells readers to run
-   `make connector-reference`), so it falls back to parsing the Go map -- the
-   other copy of the same policy, and one that does ship. Still not a third copy:
-   both branches read a file that already governs the product's behaviour.
+   Where that file is absent (the public tree until v0.3.0, which stripped it
+   with the rest of the generator) it falls back to parsing the Go map -- the
+   other copy of the same policy. Still not a third copy: both branches read a
+   file that already governs the product's behaviour.
 
 3. **Version resolution goes through the shared resolver.** The canonical source
    is `versions/<latest.json.current_version>/`, which is NOT necessarily the
@@ -116,7 +115,7 @@ def _allowlist_from_go() -> set[str]:
         raise SystemExit(
             f"{GO_POLICY}: debeziumSupportedDatabases literal not found. It is the "
             f"only copy of the CDC allowlist in this tree "
-            f"({CAPABILITY_RULES.name} is stripped from the public build), so this "
+            f"({CAPABILITY_RULES.name} is absent from this tree), so this "
             f"is fatal rather than a fallback to a hardcoded list."
         )
     names = {_normalise(n) for n in re.findall(r'"([^"]+)":\s*true', block.group(1))}

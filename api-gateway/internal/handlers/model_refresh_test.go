@@ -376,6 +376,30 @@ func TestChainDepthBound_ARingTerminates(t *testing.T) {
 	}
 }
 
+func TestChainDepthBound_ADeepChainBelowAPipelineIsNotCut(t *testing.T) {
+	// The bound is a backstop against a ring, so it has to sit above the deepest chain a
+	// workspace really builds. A medallion stack whose gold layer keeps adding derived
+	// models (features, then a regime, then candidates, a watchlist, a backtest of it, a
+	// per-day view of that, a ledger built from the per-day view) reached ten models below
+	// its pipeline. At a bound of 8 the nightly sync rebuilt nine and skipped the tenth
+	// with chain_depth_exceeded, every night, with nothing circular anywhere.
+	//
+	// Walked the way the fire path walks it: the pipeline door starts the chain at depth
+	// 0 (FireModelsAfterPipeline), each woken model's run carries the depth it was woken
+	// at, and nextChainSource adds the hop when it finishes.
+	const chain = 12 // the ten that were cut, and room for two more layers
+	src := modelRefreshSource{Kind: upstreamKindPipeline, ID: "p", ExecutionID: "e1"}
+	rebuilt := 0
+	for rebuilt < chain && !chainDepthExceeded(src.Depth) {
+		rebuilt++
+		src = *nextChainSource(&modelRunResult{Status: "succeeded"}, "m", "r", src.ExecutionID, src.Depth)
+	}
+	if rebuilt != chain {
+		t.Errorf("a %d-model chain below a pipeline rebuilt %d models and cut the rest at the depth bound, want all %d",
+			chain, rebuilt, chain)
+	}
+}
+
 func TestChainDepthBound_ADepthWithinTheBoundIsNotRefused(t *testing.T) {
 	// The other half: a bound that refuses everything stops the trigger working at all,
 	// and looks identical in a log to one that is simply never reached.

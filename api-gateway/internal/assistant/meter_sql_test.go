@@ -11,6 +11,7 @@ package assistant
 // added there.
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
@@ -74,7 +75,7 @@ func TestSQLToolsAreTheToolsTheModelWritesSQLFor(t *testing.T) {
 	}
 	writesSQL := map[string]bool{}
 	props := map[string]map[string]any{}
-	for _, spec := range gw.ToolSpecs() {
+	for _, spec := range gw.ToolSpecs(context.Background()) {
 		p, _ := spec.InputSchema["properties"].(map[string]any)
 		props[spec.Name] = p
 		for _, v := range p {

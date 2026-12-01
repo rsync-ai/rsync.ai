@@ -21,8 +21,12 @@ import (
 
 const (
 	// Redis key prefixes
-	requestPrefix  = "agent:request:"
-	responsePrefix = "agent:response:"
+	requestPrefix = "agent:request:"
+	// Pub/sub channel the orchestrator's workers wait on (shared/go/correlation
+	// wake.go RequestNotifyChannel; store_publish_test.go keeps the two equal).
+	// WriteRequest publishes the agent type here after storing the request.
+	requestNotifyChannel = "agent:request:new"
+	responsePrefix       = "agent:response:"
 
 	// Default timeout for waiting for responses
 	defaultTimeout = 5 * time.Minute
@@ -134,6 +138,17 @@ func (s *Store) WriteRequest(ctx context.Context, req Request) error {
 		"key":            key,
 		"ttl":            ttl,
 	}).Debug("correlation request written to redis")
+
+	// Wake the worker for this agent type now. Workers no longer SCAN every
+	// 100ms; between wake-ups they poll every CORRELATION_FALLBACK_POLL_INTERVAL
+	// (5s). A failed publish is therefore only a delay, not a lost request: the
+	// request is stored above and the fallback poll finds it.
+	if err := s.redis.Publish(ctx, requestNotifyChannel, req.AgentType).Err(); err != nil {
+		log.WithError(err).WithFields(log.Fields{
+			"correlation_id": req.CorrelationID,
+			"agent_type":     req.AgentType,
+		}).Warn("correlation request wake-up not published; the worker picks it up on its fallback poll")
+	}
 
 	return nil
 }

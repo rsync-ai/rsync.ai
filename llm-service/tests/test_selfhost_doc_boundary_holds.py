@@ -2,10 +2,13 @@
 
 Three doc claims landed together, and each is the kind that goes false silently:
 
-  1. "Connector *generation* is not available self-hosted." True today because
-     the route's only definition lives under a path in `oss-strip-list.txt` and
-     the OSS container runs a different program. Re-add generation to either the
-     image or the lifecycle router and the docs become a lie with nothing failing.
+  1. "Connector generation runs on a Docker Compose install, on your own LLM
+     key; the Helm chart takes an uploaded spec only and keeps nothing."
+     (v0.3.0. Before it, generation was stripped from every self-host image.)
+     True because the quickstart's `tool-generator` runs the full generator
+     from the community image, while the chart's runs the smaller
+     `src.lifecycle.main` with an unshared connector catalog. Swap either
+     entrypoint and the docs describe a stack nobody gets, with nothing failing.
 
   2. "`cors-locked` is defined but attached to nothing." A one-line
      `middlewares=` edit makes that false. CAPABILITIES.md used to make the
@@ -42,23 +45,48 @@ OPERATOR_CONNECTOR_DOCS = (
 )
 
 BOUNDARY_DOC = "docs/deployment/self-host-feature-boundary.md"
+QUICKSTART = "docker-compose.quickstart.yml"
+HELM_GENERATION = "deploy/helm/rsync-ai/templates/apps/generation.yaml"
+FULL_GENERATOR = "src.agents.tool_generator.service"
+LIFECYCLE = "src.lifecycle.main"
 
-# Any one of these, in the same file, counts as stating the caveat. Matched
-# against whitespace-collapsed text: these docs hard-wrap, and reference.md
-# states it as "in the\nhosted service only" -- a substring check against the
-# raw file would miss the caveat that is plainly there.
-CAVEAT_PATTERNS = (
-    r"not available (?:in a )?self-hosted",
-    r"hosted[- ](?:service )?only",
-    r"only in the hosted",
-    r"stripped from self-hosted",
-    r"not in a self-hosted",
+# The self-host caveat has two halves, and a doc that describes generation must
+# state both: generation needs the operator's own model key, and the Helm chart
+# takes an uploaded spec only. Matched against whitespace-collapsed, lowercased
+# text -- these docs hard-wrap, so "your own LLM\nkey" is the caveat plainly
+# there and a raw substring check would miss it.
+KEY_PATTERNS = (
+    r"own llm key",
+    r"own model key",
+    r"needs a model key",
+    r"your own model\b",
+)
+# Kubernetes/Helm, then the limit, inside one sentence: "[^.]" stops at the
+# period, so a doc that names Helm in one sentence and a spec upload in an
+# unrelated one does not count.
+HELM_PATTERNS = (
+    r"(?:kubernetes|helm)[^.]{0,120}?(?:spec upload only|uploaded spec only)",
+)
+# What makes a doc a subject: it tells the reader about generating a connector.
+GENERATION_MENTION = (
+    r"/v1/generate|/connectors/generate|generate_connector|connector generation"
 )
 
 
+def _flat(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
+def _states_key_caveat(text: str) -> bool:
+    return any(re.search(p, _flat(text)) for p in KEY_PATTERNS)
+
+
+def _states_helm_caveat(text: str) -> bool:
+    return any(re.search(p, _flat(text)) for p in HELM_PATTERNS)
+
+
 def _states_caveat(text: str) -> bool:
-    flat = " ".join(text.split()).lower()
-    return any(re.search(p, flat) for p in CAVEAT_PATTERNS)
+    return _states_key_caveat(text) and _states_helm_caveat(text)
 
 # Phrases that record cors-locked as inert. Any one is enough.
 UNATTACHED_PHRASES = (
@@ -78,15 +106,6 @@ def _tracked() -> set[str]:
 
 def _read(rel: str) -> str:
     return (REPO / rel).read_text(encoding="utf-8")
-
-
-def _strip_list() -> list[str]:
-    entries = []
-    for line in _read("llm-service/oss-strip-list.txt").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            entries.append(line)
-    return entries
 
 
 def _generate_route_definitions() -> list[tuple[str, int]]:
@@ -110,29 +129,51 @@ def _generate_route_definitions() -> list[tuple[str, int]]:
     return hits
 
 
-# ---------------------------------------------------------------------------
-# 1. Generation really is absent from the self-hosted stack
-# ---------------------------------------------------------------------------
+def _compose_service(compose: str, name: str) -> str:
+    """One top-level compose service, cut out by indentation, comments dropped.
 
-# The generate route's home. `llm-service/oss-strip-list.txt` removes it from both
-# published images, which is the whole mechanism this section asserts -- so on a tree
-# where the strip has been applied the route is GONE, and the census floor below has
-# to expect a different number rather than fail. Derived from the directory, not from
-# an env var or the repo name: put the route back and the private-tree floor returns.
-TOOL_GENERATOR_AGENTS = "llm-service/src/agents/tool_generator/agents"
-_TOOL_GENERATOR_SHIPS = (REPO / TOOL_GENERATOR_AGENTS).is_dir()
+    Stdlib only (no YAML in doc-links.yml's venv). A service key sits at two
+    spaces; its body is deeper, so the block ends at the next two-space key or
+    at a top-level key. Comments go because a comment that names an entrypoint
+    runs nothing.
+    """
+    lines = compose.splitlines()
+    start = next(
+        (i for i, l in enumerate(lines) if l.split("#", 1)[0].rstrip() == f"  {name}:"),
+        None,
+    )
+    assert start is not None, f"no `{name}:` service in {QUICKSTART}"
+    end = next(
+        (
+            i for i in range(start + 1, len(lines))
+            if re.match(r"^  [A-Za-z0-9_-]+:", lines[i]) or re.match(r"^[A-Za-z]", lines[i])
+        ),
+        len(lines),
+    )
+    return "\n".join(
+        l for l in lines[start:end] if not l.lstrip().startswith("#")
+    )
 
+
+# ---------------------------------------------------------------------------
+# 1. Compose ships the full generator; the Helm chart ships the lifecycle only
+# ---------------------------------------------------------------------------
 
 def test_the_route_census_finds_the_definitions_at_all():
     """Floor. If the decorator shape changes, every assertion below goes vacuous."""
     hits = _generate_route_definitions()
-    floor = 2 if _TOOL_GENERATOR_SHIPS else 1
-    assert len(hits) >= floor, (
-        f"Expected at least {floor} generate route(s) "
-        + ("(tool-generator and suggestions)" if _TOOL_GENERATOR_SHIPS
-           else "(suggestions; the tool-generator's is stripped from this tree)")
-        + f"; found {hits}. The decorator pattern probably changed -- fix the matcher, "
-        "do not delete the test."
+    homes = {
+        "tool_generator/agents/integration.py": "the full generator",
+        "lifecycle/scaffold_routes.py": "the lifecycle's spec-only scaffolder",
+        "agents/suggestions/": "suggestions (not a connector route; proves the matcher)",
+    }
+    missing = [
+        f"{home} ({what})" for home, what in homes.items()
+        if not any(home in p for p, _ in hits)
+    ]
+    assert not missing, (
+        f"No generate route found in {missing}; found {hits}. The decorator "
+        "pattern probably changed -- fix the matcher, do not delete the test."
     )
 
 
@@ -147,60 +188,70 @@ def test_the_route_matcher_discriminates():
     assert not pattern.search('@lifecycle_router.post("/deploy")')
 
 
-def test_the_generation_route_lives_only_under_a_stripped_path():
-    """The mechanism behind "generation is hosted-only".
+def test_compose_runs_the_full_generator_from_the_community_image():
+    """The Docker Compose half of claim 1.
 
-    The tool-generator's generate route must sit inside a path that
-    oss-strip-list.txt removes from BOTH published images. Move it out -- or add
-    a second definition somewhere that ships -- and this fires.
+    The boundary doc and both connector guides tell a Compose self-hoster that a
+    docs URL, a name or a GraphQL schema becomes a connector. That is only true
+    while the quickstart's tool-generator runs the full generator; put it back
+    on src.lifecycle.main and the stack takes an uploaded spec only.
     """
-    stripped = _strip_list()
-    tool_gen = [
-        (p, n) for p, n in _generate_route_definitions()
-        if "tool_generator" in p
-    ]
-    if not _TOOL_GENERATOR_SHIPS:
-        # The strip has already been applied to this tree, so the claim is directly
-        # checkable rather than inferred from a path: the route must be ABSENT, not
-        # merely covered by a list entry. This is the stronger of the two assertions
-        # and it is the one that runs where it matters -- the published tree.
-        assert not tool_gen, (
-            f"{TOOL_GENERATOR_AGENTS} was stripped from this tree, yet a "
-            f"connector-generation route still ships at {tool_gen}. "
-            f"{OPERATOR_CONNECTOR_DOCS[0]} tells self-hosters generation is not "
-            f"available; this route makes that false."
-        )
-        return
-    assert tool_gen, "no generate route under tool_generator/ -- see the census test"
-    for path, lineno in tool_gen:
-        rel = path[len("llm-service/"):]
-        covered = [e for e in stripped if rel == e or rel.startswith(e.rstrip("/") + "/")]
-        assert covered, (
-            f"{path}:{lineno} defines the connector-generation route, but no "
-            f"oss-strip-list.txt entry covers {rel!r}. It would ship in the "
-            f"community image, and {OPERATOR_CONNECTOR_DOCS[0]} says it does not."
-        )
+    block = _compose_service(_read(QUICKSTART), "tool-generator")
+    assert "/llm-service-oss:" in block, (
+        f"{QUICKSTART}'s tool-generator no longer runs the llm-service-oss image:\n{block}"
+    )
+    assert FULL_GENERATOR in block, (
+        f"{QUICKSTART}'s tool-generator no longer runs {FULL_GENERATOR}. "
+        f"{BOUNDARY_DOC} says a Docker Compose install generates connectors from "
+        "a docs URL; update the docs or restore the entrypoint."
+    )
+    assert LIFECYCLE not in block
 
 
-def test_the_oss_lifecycle_router_serves_deploy_and_nothing_else():
-    """The second half of the mechanism: the OSS container runs this router.
+def test_the_full_generator_mounts_the_generate_route():
+    """The entrypoint above serves POST /v1/generate from agents/integration.py."""
+    service = _read("llm-service/src/agents/tool_generator/service.py")
+    assert "register_agentic_routes(app)" in service, (
+        f"{FULL_GENERATOR} no longer registers the agentic routes"
+    )
+    integration = _read("llm-service/src/agents/tool_generator/agents/integration.py")
+    assert re.search(r'app\.include_router\(\s*router,\s*prefix="/v1"', integration), (
+        "agents/integration.py no longer mounts its router under /v1"
+    )
 
-    docker-compose.quickstart.yml runs `python -m src.lifecycle.main`, which
-    mounts lifecycle_router under /v1. If a generate route appears here it is
-    served self-hosted regardless of the strip list.
+
+def test_the_helm_chart_runs_the_lifecycle_with_an_unshared_catalog():
+    """The Kubernetes half of claim 1: "spec upload only, and nothing is kept".
+
+    The chart's tool-generator runs src.lifecycle.main (the spec-only
+    scaffolder) and sets RSYNC_CONNECTOR_CATALOG_SHARED=false, which makes
+    DeploymentService refuse to save. Change either and the docs' Kubernetes
+    caveat is stale -- update them in the same change.
+    """
+    chart = _read(HELM_GENERATION)
+    rows = [l for l in chart.splitlines() if '"name" "tool-generator"' in l]
+    assert len(rows) == 1, f"expected one tool-generator row in {HELM_GENERATION}, found {rows}"
+    assert f'"{LIFECYCLE}"' in rows[0], (
+        f"{HELM_GENERATION}'s tool-generator no longer runs {LIFECYCLE}: {rows[0].strip()}"
+    )
+    assert re.search(
+        r'name:\s*RSYNC_CONNECTOR_CATALOG_SHARED\s*\n\s*value:\s*"false"', chart
+    ), f"{HELM_GENERATION} no longer sets RSYNC_CONNECTOR_CATALOG_SHARED to \"false\""
+
+
+def test_the_lifecycle_router_serves_deploy_and_nothing_else():
+    """What the lifecycle entrypoint (the Helm chart's tool-generator) serves.
+
+    src.lifecycle.main mounts lifecycle_router and the spec-only scaffold_router
+    under /v1. The boundary doc's Kubernetes table lists /health, /version,
+    POST /v1/deploy and the spec-only POST /v1/generate; a new lifecycle_router
+    route would be served there unlisted.
     """
     src = _read("llm-service/src/agents/tool_generator/deployment/routes.py")
     paths = sorted(set(re.findall(r'@lifecycle_router\.\w+\(\s*"([^"]+)"', src)))
     assert paths == ["/deploy"], (
-        f"lifecycle_router now declares {paths}. The self-host boundary doc and "
-        f"{OPERATOR_CONNECTOR_DOCS[0]} both state the self-hosted service answers "
-        "/health, /version and POST /v1/deploy only."
-    )
-
-    compose = _read("docker-compose.quickstart.yml")
-    assert "src.lifecycle.main" in compose, (
-        "docker-compose.quickstart.yml no longer runs src.lifecycle.main, so the "
-        "router asserted above is no longer what a self-hoster gets."
+        f"lifecycle_router now declares {paths}. {BOUNDARY_DOC}'s Kubernetes "
+        "table lists POST /v1/deploy as its only lifecycle route."
     )
 
 
@@ -213,32 +264,62 @@ def test_operator_connector_docs_are_tracked(rel):
     assert rel in _tracked(), f"{rel} is untracked -- the guard's subject moved"
 
 
+def test_the_operator_docs_still_describe_generation():
+    """Floor for the test below, which skips a doc that no longer describes it."""
+    subjects = [
+        rel for rel in OPERATOR_CONNECTOR_DOCS
+        if re.search(GENERATION_MENTION, _flat(_read(rel)))
+    ]
+    assert subjects, (
+        f"neither of {OPERATOR_CONNECTOR_DOCS} mentions connector generation any "
+        f"more (looked for {GENERATION_MENTION!r}); the caveat test has no subject"
+    )
+
+
 @pytest.mark.parametrize("rel", OPERATOR_CONNECTOR_DOCS)
-def test_a_doc_that_names_the_generate_endpoint_says_it_is_hosted_only(rel):
+def test_a_doc_that_describes_generation_states_the_self_host_caveat(rel):
     body = _read(rel)
-    if "/v1/generate" not in body:
-        pytest.skip(f"{rel} no longer names the endpoint")
-    assert _states_caveat(body), (
-        f"{rel} points a reader at POST /v1/generate without saying it is not "
-        f"available self-hosted. Expected one of: {CAVEAT_PATTERNS}"
+    if not re.search(GENERATION_MENTION, _flat(body)):
+        pytest.skip(f"{rel} no longer describes connector generation")
+    assert _states_key_caveat(body), (
+        f"{rel} describes connector generation without saying a self-hosted "
+        f"install needs its own model key. Expected one of: {KEY_PATTERNS}"
+    )
+    assert _states_helm_caveat(body), (
+        f"{rel} describes connector generation without saying the Helm chart "
+        f"takes an uploaded spec only. Expected one of: {HELM_PATTERNS}"
     )
 
 
 def test_the_caveat_matcher_discriminates():
-    """Control: a doc that names the endpoint with no caveat must be flagged."""
+    """Control: the old wording, half a caveat, or a split sentence must not pass."""
+    # v0.2.0's wording -- generation hosted-only -- is not the v0.3.0 boundary.
+    assert not _states_caveat("Step 1 is **not available in a self-hosted stack**.")
     assert not _states_caveat("Generate the connector source: POST /v1/generate")
-    assert not _states_caveat("Self-hosted stacks run the same images.")
-    assert _states_caveat("Step 1 is **not available in a self-hosted stack**.")
-    assert _states_caveat("Connector generation is hosted-only.")
-    # The wrapped form reference.md actually uses.
-    assert _states_caveat("generated from an API docs -- **in the\nhosted service only.**")
+    # Half a caveat is not the caveat.
+    assert not _states_caveat("Generation runs on **your own LLM key**.")
+    assert not _states_caveat("| ⚠️ Helm: spec upload only, not kept |")
+    # Helm and the limit in different sentences.
+    assert not _states_caveat(
+        "It needs your own LLM key. We ship a Helm chart. Uploads: spec upload only."
+    )
+    # Both halves, in the wrapped forms the docs actually use.
+    assert _states_caveat(
+        "runs on **your own LLM\nkey**. The **Kubernetes (Helm)** chart takes an\n"
+        "uploaded spec only and keeps nothing"
+    )
+    assert _states_caveat(
+        "on a Docker Compose install; needs a model key |\n"
+        "**Kubernetes (Helm chart): spec upload only, and nothing is kept.**"
+    )
 
 
 def test_the_boundary_doc_states_the_caveat_where_the_guides_link_to_it():
     body = _read(BOUNDARY_DOC)
     assert _states_caveat(body), (
         f"{BOUNDARY_DOC} is the target both connector guides defer to; it must "
-        "state the caveat itself, not only link onward."
+        "state both halves of the caveat itself (own model key; Helm takes an "
+        "uploaded spec only), not only link onward."
     )
 
 
@@ -252,8 +333,9 @@ def _slug(heading: str) -> str:
 def test_every_anchor_link_into_the_boundary_doc_resolves():
     """A doc link rots three ways; a renamed heading is the quiet one.
 
-    Nothing fails when `#connector-generation-what-exactly-is-missing` stops
-    existing -- the link just lands at the top of the page.
+    Nothing fails when `#connector-generation-on-a-self-hosted-stack` stops
+    existing -- the link just lands at the top of the page. (v0.3.0 renamed it
+    from `#connector-generation-what-exactly-is-missing`.)
     """
     slugs = {
         _slug(l) for l in _read(BOUNDARY_DOC).splitlines() if l.startswith("#")

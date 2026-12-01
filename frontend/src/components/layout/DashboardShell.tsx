@@ -1,7 +1,10 @@
 "use client"
 
+import { Fragment, useEffect, useRef, useState } from "react"
 import { usePathname } from "next/navigation"
 import { cn } from "@/lib/utils"
+import { getActiveWorkspaceId, onActiveWorkspaceChange } from "@/lib/workspace/active-workspace"
+import { resolveWorkspaceSwitchTarget } from "@/lib/workspace/scoped-routes"
 import { useDockWidthVar } from "@/lib/assistant/use-dock-width"
 import { useAssistantStore } from "@/lib/store/useAssistantStore"
 import { useUIStore } from "@/lib/store/useUIStore"
@@ -33,6 +36,41 @@ export function shellLayoutFor(pathname: string | null | undefined): ShellLayout
   return WORKSPACE_ROUTES.has(path) ? "workspace" : "page"
 }
 
+/**
+ * Re-mounts the page whenever the active workspace changes, so it refetches.
+ *
+ * Every page's data is workspace-scoped, but a page only noticed a switch if it
+ * subscribed to onActiveWorkspaceChange itself, and many never did: they loaded
+ * once on mount and kept the previous workspace's rows on screen until a manual
+ * reload. Re-mounting here covers every page under the shell, including ones
+ * written later. Pages that do subscribe still work; the old instance is simply
+ * replaced.
+ *
+ * - The same workspace picked again is no change: the event fires, the page stays.
+ * - A detail route (scoped-routes.ts) is left alone: the header navigates it to
+ *   its list root, and re-mounting it first would fetch the old id under the new
+ *   workspace and flash its 404.
+ * - The key starts at 0 on the server and the client, so hydration never sees it change.
+ */
+function useWorkspaceGeneration(pathname: string | null): number {
+  const [generation, setGeneration] = useState(0)
+  const pathRef = useRef(pathname)
+  useEffect(() => {
+    pathRef.current = pathname
+  }, [pathname])
+  useEffect(() => {
+    let seen = getActiveWorkspaceId()
+    return onActiveWorkspaceChange(() => {
+      const next = getActiveWorkspaceId()
+      if (next === seen) return
+      seen = next
+      if (resolveWorkspaceSwitchTarget(pathRef.current ?? "")) return
+      setGeneration((g) => g + 1)
+    })
+  }, [])
+  return generation
+}
+
 interface DashboardShellProps {
   children: React.ReactNode
   /** Full-width strips (email verification, plan) above the page, outside its padding. */
@@ -49,8 +87,10 @@ export function DashboardShell({ children, banners, className }: DashboardShellP
   // While the edge is dragged the padding follows the pointer, not a 300 ms tween.
   const resizing = useAssistantStore((state) => state.dockResizing)
   useDockWidthVar()
-  const layout = shellLayoutFor(usePathname())
+  const pathname = usePathname()
+  const layout = shellLayoutFor(pathname)
   const workspace = layout === "workspace"
+  const generation = useWorkspaceGeneration(pathname)
 
   return (
     <main
@@ -84,7 +124,7 @@ export function DashboardShell({ children, banners, className }: DashboardShellP
           workspace ? "flex min-h-0 flex-1 flex-col overflow-auto" : "overflow-x-clip p-4 sm:p-5"
         )}
       >
-        {children}
+        <Fragment key={generation}>{children}</Fragment>
       </div>
     </main>
   )

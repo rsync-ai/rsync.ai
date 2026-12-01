@@ -192,6 +192,18 @@ spec:
               value: {{ $rf | quote }}
             - name: CONNECT_STATUS_STORAGE_REPLICATION_FACTOR
               value: {{ $rf | quote }}
+            {{/*
+            Partition counts for the same internal topics. Connect's defaults
+            (offsets 25, status 5) were 30 of the 43 partitions on an idle
+            install, each one a log segment, an index and a fetch session on a
+            broker sized for 2 cores. One worker never reads them in parallel,
+            so they buy nothing here. Read only when Connect CREATES the topic:
+            an install that already has them keeps its old counts.
+            */}}
+            - name: CONNECT_OFFSET_STORAGE_PARTITIONS
+              value: {{ .Values.connectors.cdc.kafkaConnect.offsetStoragePartitions | int | quote }}
+            - name: CONNECT_STATUS_STORAGE_PARTITIONS
+              value: {{ .Values.connectors.cdc.kafkaConnect.statusStoragePartitions | int | quote }}
             - name: KEY_CONVERTER
               value: "org.apache.kafka.connect.json.JsonConverter"
             - name: VALUE_CONVERTER
@@ -579,6 +591,7 @@ spec:
             {{- include "rsync-ai.kafkaEnv" . | nindent 12 }}
             {{- include "rsync-ai.objectStorageEnv" . | nindent 12 }}
             {{- include "rsync-ai.postgresEnv" . | nindent 12 }}
+            {{- include "rsync-ai.dbPoolEnv" (dict "pool" .Values.connectors.cdc.sink.dbPool "prefix" "DB") | nindent 12 }}
             - name: PORT
               value: "8000"
             - name: MCP_HTTP_MODE

@@ -202,12 +202,13 @@ export async function listVendors(query?: string): Promise<Vendor[]> {
 /**
  * The probe asks for the wizard's own first call, not for an edition name.
  *
- * `/v1/vendors` lives in discovery_routes.py beside `/v1/discover`, and that
- * whole module is on llm-service/oss-strip-list.txt, so the community image
- * answers it 404 exactly when it cannot serve the wizard. Not
- * `/v1/discover/metrics`: that route is declared after
- * `/v1/discover/{session_id}` and never matches, so it 404s in both images.
- * test_generate_page_probe_names_a_stripped_route.py pins the pairing.
+ * `/v1/vendors` lives in discovery_routes.py beside `/v1/discover`. The full
+ * generator (cloud and the Docker self-host) mounts that module; the spec-only
+ * lifecycle service the Helm chart runs (src.lifecycle.main) does not, so it
+ * answers 404 exactly where the wizard cannot run. Not `/v1/discover/metrics`:
+ * that route is declared after `/v1/discover/{session_id}` and never matches,
+ * so it 404s in both. llm-service/tests/test_public_generate_route.py pins the
+ * pairing.
  */
 export const DISCOVERY_PROBE_PATH = "/v1/vendors?include_learned=false"
 
@@ -376,8 +377,8 @@ export interface GenerateFromSpecResponse extends GenerateFromSessionResponse {
 
 /**
  * The document itself, inline, to the same guarded endpoint the wizard uses.
- * Never `openapi_spec_url`: the community service refuses to fetch URLs (it
- * sits on the connector network with the Docker socket), so a URL is fetched
+ * Never `openapi_spec_url`: the spec-only lifecycle service refuses to fetch
+ * URLs (it sits on the connector network with the Docker socket), so a URL is fetched
  * by the browser and sent here as text.
  *
  * A 2xx can still be a failure -- the deterministic route reports a

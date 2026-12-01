@@ -58,6 +58,13 @@ spec:
             a dropped claim does not surface as a Redis error — it surfaces as a run
             that waits for a reply that will never be matched. Failing the write is
             loud; evicting the key is silent.
+
+            The cap (redis.maxmemory, 512mb) is what makes noeviction mean
+            anything: with no maxmemory, Redis grows until the container's
+            memory limit OOM-kills it, which loses every claim at once. With
+            it, a write past the cap fails with an OOM error the caller sees,
+            and the pod stays up. 512mb leaves the 768Mi limit headroom for
+            the copy-on-write pages of an AOF rewrite.
           */}}
           {{/*
             The password goes into a 0600 file rather than onto --requirepass.
@@ -99,9 +106,9 @@ spec:
               if [ -n "${REDIS_PASSWORD:-}" ]; then
                 umask 077
                 printf 'requirepass %s\n' "$REDIS_PASSWORD" > /tmp/redis.conf
-                exec redis-server /tmp/redis.conf --appendonly yes --maxmemory-policy noeviction
+                exec redis-server /tmp/redis.conf --appendonly yes{{ with .Values.redis.maxmemory }} --maxmemory {{ . | quote }}{{ end }} --maxmemory-policy noeviction
               fi
-              exec redis-server --appendonly yes --maxmemory-policy noeviction
+              exec redis-server --appendonly yes{{ with .Values.redis.maxmemory }} --maxmemory {{ . | quote }}{{ end }} --maxmemory-policy noeviction
           env:
             - name: REDIS_PASSWORD
               valueFrom:

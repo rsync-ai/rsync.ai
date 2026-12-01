@@ -499,10 +499,10 @@ Individual agents may override: `RANK_TABLES_MODEL` and the `EXPLORER_*_MODEL` f
 (`EXPLORER_TABLE_LINK_MODEL`, `EXPLORER_COLUMN_LINK_MODEL`, `EXPLORER_NEXT_STEPS_MODEL`,
 `EXPLORER_QUERY_SPEC_MODEL`, `EXPLORER_SQL_MODEL`, `EXPLORER_SQL_MODEL_MYSQL`,
 `EXPLORER_SQL_OPENAI_MODEL`, `EXPLORER_SQL_FALLBACK_MODELS`). tool-generator carries one more,
-`RSYNC_TOOL_GENERATOR_MODEL`, but only inside its own agent package: the directory
-`src/agents/tool_generator/agents`, which
-[oss-strip-list.txt](../../llm-service/oss-strip-list.txt) strips from the OSS image. Nothing a
-self-hosted install runs reads that name — set `LLM_MODEL` there instead.
+`RSYNC_TOOL_GENERATOR_MODEL`, read only inside its own agent package
+([base.py:288](../../llm-service/src/agents/tool_generator/agents/base.py:288)). The self-host
+compose does not pass that name to its `tool-generator` container, so set `LLM_MODEL` there
+instead. (Until v0.3.0 the self-host image did not carry that package at all.)
 
 Two deliberate exceptions to "`LLM_MODEL` overrides everything", both in
 [openai_client.py](../../llm-service/src/utils/openai_client.py): the Explorer resolves through

@@ -29,21 +29,7 @@ func (w *ExecutorWorker) startRedisPoller() {
 	logger := log.WithField("component", "redis_poller").WithField("worker", "executor")
 	logger.Info("🔄 Starting Redis poller for executor requests (V2 workflows)")
 
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-w.ctx.Done():
-			logger.Info("Redis poller stopped")
-			return
-
-		case <-ticker.C:
-			if err := w.pollAndProcessRequests(); err != nil {
-				logger.WithError(err).Debug("Poll error")
-			}
-		}
-	}
+	pollCorrelationRequests(w.ctx, w.correlationClient, "executor", logger, w.pollAndProcessRequests)
 }
 
 func (w *ExecutorWorker) pollAndProcessRequests() error {

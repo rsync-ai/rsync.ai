@@ -186,6 +186,15 @@ func GetWorkspaceUsage(c *gin.Context) {
 	// not yet rolled by the charge fn.
 	monthlyQueries, _ := monthlyQueriesUsed(c.Request.Context(), database, wsID)
 
+	// Whether the workspace has ever had a question of its data answered: Explorer
+	// SQL, a document find, or one written for it (markWorkspaceExplored). The Home
+	// checklist reads this, not the meter above, which counts no direct SQL and resets
+	// each month. A meter reading this month also counts, should a mark have failed.
+	var stamped bool
+	_ = database.QueryRowContext(c.Request.Context(),
+		`SELECT first_query_at IS NOT NULL FROM workspaces WHERE id = $1`, wsID).Scan(&stamped)
+	hasQueried := stamped || monthlyQueries > 0
+
 	// Per-pipeline transfer rollup, to-date across all runs. LEFT JOIN so a
 	// pipeline with no run stats still appears (all-zero row). records_processed
 	// uses the same GREATEST(inserted_rows, applied_*) expression as the pipelines
@@ -277,6 +286,8 @@ func GetWorkspaceUsage(c *gin.Context) {
 		// is unlimited and not counted). Display-only in v1 — no enforcement.
 		"queries_used":  monthlyQueries,
 		"queries_limit": queryLimitOrNil(quota.includedQueries),
+		// Ever asked a question of the workspace's data (any path; never resets).
+		"has_queried": hasQueried,
 		"transfer": gin.H{
 			"rows_read":          totRead,
 			"rows_written":       totWritten,

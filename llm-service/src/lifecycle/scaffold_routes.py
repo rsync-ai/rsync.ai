@@ -1,9 +1,9 @@
-"""Deterministic ``POST /v1/generate`` for the community connector-lifecycle service.
+"""Deterministic ``POST /v1/generate`` for the connector-lifecycle service.
 
-Answers the SAME wire contract as the cloud service's agentic handler
+Answers the SAME wire contract as the tool-generator service's agentic handler
 (``GenerateRequestV1`` / ``GenerateResponseV1``, imported — never copied — from
 ``src.agents.tool_generator.contracts.generate_v1``), so the api-gateway,
-the frontend and any API client talk to one endpoint shape in both editions.
+the frontend and any API client talk to one endpoint shape whichever service answers.
 
 What it does, and only this: OpenAPI 3.x or Swagger 2.0 document in, working MCP
 connector out. Convert, render, validate, persist. No model call, no API key, no
@@ -18,17 +18,17 @@ What it deliberately refuses, and why refusing beats degrading:
   pipeline's job and needs an LLM.
 * ``graphql_schema`` / ``graphql_endpoint`` — the scaffolder converts OpenAPI
   only. Falling through to the REST path for a GraphQL API always ships the
-  wrong shape (the D6 silent-fallthrough bug the cloud handler refuses on too).
-* ``session_id`` — discovery sessions are served by ``/v1/discover``, which is
-  cloud-only.
+  wrong shape (the D6 silent-fallthrough bug the agentic handler refuses on too).
+* ``session_id`` — discovery sessions are served by ``/v1/discover``, which only
+  the tool-generator service serves.
 
 Every refusal is a 400 carrying both ``error`` and ``error_message`` so it
 renders as an actionable sentence rather than "Bad Request": the api-gateway
 copies ``error`` into ``error_message`` only when the latter is absent, and the
 frontend's non-2xx reader looks at ``error`` first.
 
-``quality_tier`` is intentionally left unset. The cloud fast path computes one
-from spec attributes, in a module the community image does not ship; producing a
+``quality_tier`` is intentionally left unset. The agentic fast path computes one
+from spec attributes, in a module the connector-lifecycle image does not ship; producing a
 second definition of the same word here would be a copied contract, which is the
 defect class this module's shared-model import exists to avoid.
 """
@@ -82,7 +82,10 @@ _SCAFFOLD_CATEGORIES = (
 
 _DEFAULT_CATEGORY = "api_saas"
 
-_HOSTED = "The hosted service at rsync.ai runs the agentic pipeline that does."
+_AI_GENERATOR = (
+    "The AI connector generator, which also reads API docs, URLs and GraphQL schemas, "
+    "runs in the Docker Compose install of rsync.ai and on the hosted service."
+)
 
 
 def _refusal(
@@ -174,14 +177,14 @@ def _unsupported_input(request: GenerateRequestV1) -> Optional[Tuple[str, List[s
         return (
             "This service generates connectors from OpenAPI and Swagger documents only. "
             "GraphQL introspection needs the agentic pipeline, and generating a REST-shaped "
-            f"connector for a GraphQL API would be wrong rather than merely incomplete. {_HOSTED}",
+            f"connector for a GraphQL API would be wrong rather than merely incomplete. {_AI_GENERATOR}",
             ["Send an OpenAPI document via 'openapi_spec' if the API also exposes one"],
         )
 
     if request.session_id:
         return (
-            "Discovery sessions are served by /v1/discover, which is not part of the "
-            f"community service. {_HOSTED} Generate here by sending the API's OpenAPI "
+            "Discovery sessions are served by /v1/discover, which this service does not "
+            f"serve. {_AI_GENERATOR} Generate here by sending the API's OpenAPI "
             "document inline as 'openapi_spec'.",
             [],
         )
@@ -189,7 +192,7 @@ def _unsupported_input(request: GenerateRequestV1) -> Optional[Tuple[str, List[s
     if request.docs_url or request.docs_text:
         return (
             "Reading an API's documentation to infer its shape requires the agentic "
-            f"pipeline. {_HOSTED} This service needs the machine-readable contract: send "
+            f"pipeline. {_AI_GENERATOR} This service needs the machine-readable contract: send "
             "the API's OpenAPI or Swagger document inline as 'openapi_spec'.",
             [
                 "Most APIs publish one at /openapi.json, /swagger.json or /v3/api-docs",
@@ -199,7 +202,7 @@ def _unsupported_input(request: GenerateRequestV1) -> Optional[Tuple[str, List[s
     return (
         "No OpenAPI document was supplied. Send the API's OpenAPI 3.x or Swagger 2.0 "
         "specification inline as 'openapi_spec' (JSON or YAML). This service generates "
-        f"connectors deterministically from that document alone. {_HOSTED}",
+        f"connectors deterministically from that document alone. {_AI_GENERATOR}",
         [
             "Most APIs publish one at /openapi.json, /swagger.json or /v3/api-docs",
             "Offline alternative: python -m src.agents.tool_generator.scaffold.cli spec.json --out ./connector",

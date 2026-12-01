@@ -5,6 +5,7 @@ import type { Mock } from "vitest"
 import { toast } from "sonner"
 
 import { Header } from "@/components/layout/Header"
+import { WorkspaceProvider } from "@/contexts/WorkspaceContext"
 import { authFetch } from "@/lib/api/auth-fetch"
 import { ACTIVE_WORKSPACE_KEY, getActiveWorkspaceId, setActiveWorkspaceId } from "@/lib/workspace/active-workspace"
 
@@ -99,7 +100,7 @@ describe("Header workspace switcher", () => {
       return { ok: true, status: 200, json: async () => ({}) }
     })
 
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
 
     // The switcher trigger shows the active workspace name.
     expect(await screen.findByText("Team A")).toBeInTheDocument()
@@ -140,7 +141,7 @@ describe("Header workspace switcher", () => {
       return { ok: true, status: 200, json: async () => ({}) }
     })
 
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
     const user = userEvent.setup()
     await user.click(await screen.findByRole("button", { name: /^Switch workspace/ }))
     await user.click(await screen.findByRole("menuitem", { name: /Team B/ }))
@@ -197,7 +198,7 @@ describe("Header workspace switcher", () => {
       return { ok: true, status: 200, json: async () => ({}) }
     })
 
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
     await screen.findByText("Team A")
 
     // Exactly what the browser delivers to a background tab: the value is already
@@ -227,7 +228,7 @@ describe("Header workspace switcher", () => {
       return { ok: true, status: 200, json: async () => ({}) }
     })
 
-    const { rerender } = render(<Header />)
+    const { rerender } = render(<Header />, { wrapper: WorkspaceProvider })
     await screen.findByText("Team A")
 
     // Client-side navigation to a detail route: same mounted Header, new pathname.
@@ -254,7 +255,7 @@ describe("Header workspace switcher", () => {
       return { ok: true, status: 200, json: async () => ({}) }
     })
 
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
 
     await waitFor(() => expect(getActiveWorkspaceId()).toBeNull())
   })
@@ -284,7 +285,7 @@ describe("Header workspace switcher", () => {
       return { ok: true, status: 200, json: async () => ({}) }
     })
 
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
     const user = userEvent.setup()
     await user.click(await screen.findByRole("button", { name: /^Switch workspace/ }))
 
@@ -311,7 +312,7 @@ describe("Header — workspace pill (#56)", () => {
       }
       return { ok: true, status: 200, json: async () => ({}) }
     })
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
     const pill = await screen.findByRole("button", { name: `Switch workspace (current: ${long})` })
     expect(pill).toHaveAttribute("title", long)
     expect(pill.className).toContain("sm:max-w-[320px]")
@@ -333,7 +334,7 @@ describe("Header — workspace pill (#56)", () => {
       }
       return { ok: true, status: 200, json: async () => ({}) }
     })
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
     await userEvent.setup().click(await screen.findByRole("button", { name: /^Switch workspace/ }))
 
     const row = await screen.findByRole("menuitem", { name: new RegExp(email) })

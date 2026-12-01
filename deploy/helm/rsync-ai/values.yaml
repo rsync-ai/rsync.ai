@@ -234,10 +234,16 @@ postgresql:
     # Overrides global.storageClass for this volume only. Empty = inherit it.
     storageClass: ""
   resources:
-    requests: { cpu: 250m, memory: 512Mi }
+    requests: { cpu: 100m, memory: 384Mi }
     # 1Gi matches the compose ceiling: this is a metadata DB and Postgres'
     # default shared_buffers is 128 MiB.
     limits: { memory: 1Gi }
+  # 120 is install-k8s.sh's medium column: the pools below, with two api-gateway
+  # replicas, plus ~20 for llm-service, psql and the superuser come to 106, over
+  # Postgres's own default of 100. small sets 100, large 200 (next to a 2Gi
+  # limit). Empty = Postgres's own defaults (100 and 128MB).
+  maxConnections: 120
+  sharedBuffers: ""
   external:
     host: ""
     port: 5432
@@ -287,8 +293,12 @@ redis:
     size: 8Gi
     # Overrides global.storageClass for this volume only. Empty = inherit it.
     storageClass: ""
+  # Redis's own memory cap. Writes past it fail loudly (the policy stays
+  # noeviction; templates/infra/redis.yaml says why) instead of the pod being
+  # OOM-killed at the limit below. Keep it under limits.memory. Empty = no cap.
+  maxmemory: 512mb
   resources:
-    requests: { cpu: 100m, memory: 256Mi }
+    requests: { cpu: 25m, memory: 64Mi }
     limits: { memory: 768Mi }
   external:
     host: ""
@@ -335,7 +345,7 @@ kafka:
     # Overrides global.storageClass for this volume only. Empty = inherit it.
     storageClass: ""
   resources:
-    requests: { cpu: 250m, memory: 640Mi }
+    requests: { cpu: 100m, memory: 640Mi }
     limits: { memory: 1Gi }
 
   # Applied to BOTH the in-chart broker and any BYO cluster.
@@ -525,7 +535,7 @@ objectStorage:
       # Overrides global.storageClass for this volume only. Empty = inherit it.
       storageClass: ""
     resources:
-      requests: { cpu: 100m, memory: 256Mi }
+      requests: { cpu: 25m, memory: 128Mi }
       limits: { memory: 768Mi }
   # A second, blob-only MinIO for the blob-passthrough lane, rendered only with
   # mode=minio. Both connectors of a blob pipeline read and write it, and
@@ -542,7 +552,7 @@ objectStorage:
       # Overrides global.storageClass for this volume only. Empty = inherit it.
       storageClass: ""
     resources:
-      requests: { cpu: 50m, memory: 128Mi }
+      requests: { cpu: 10m, memory: 96Mi }
       limits: { memory: 512Mi }
   external:
     # e.g. https://s3.eu-west-1.amazonaws.com
@@ -566,8 +576,21 @@ temporal:
   # both the databases db-init creates and the ones Temporal migrates into.
   database: temporal
   visibilityDatabase: temporal_visibility
+  # Connection pools on the shared Postgres (postgresql.maxConnections, 120).
+  # auto-setup runs four roles in one process and each role opens its own pool
+  # per datastore, so its defaults (20 and 10) allow 4x20 + 4x10 = 120 on their
+  # own. These are docker-compose.prod.yml's values: 4x6 + 4x4 = 40 at worst.
+  # The budget across the chart (worst case, all pools full):
+  #   temporal 40 + apiGateway 10 per replica + orchestrator 10
+  #   + temporalAdapter 6 + 10 per running CDC sink
+  # The Go pools also close a connection after 1 minute idle.
+  sqlPool:
+    maxConns: 6
+    maxIdleConns: 2
+    visibilityMaxConns: 4
+    visibilityMaxIdleConns: 2
   resources:
-    requests: { cpu: 200m, memory: 512Mi }
+    requests: { cpu: 100m, memory: 384Mi }
     limits: { memory: 1Gi }
   external:
     address: ""
@@ -577,16 +600,23 @@ temporal:
 # Application tier
 # ─────────────────────────────────────────────────────────────────────────────
 # Limits mirror the compose ceilings. They are CEILINGS, not reservations —
-# requests are set well below because no two services peak together. The one
-# number that is not slack is the orchestrator's 2Gi: concurrent table loads are
-# sized against it, so shrinking it costs throughput.
+# requests are set well below because no two services peak together. Requests
+# are each service's measured idle use plus headroom, so the default install
+# (5 connectors and the demo) fits one 2 vCPU / 8 GB node: ~1.1 CPU / 5.2 GiB
+# in all, against the 3.7 CPU / 8.8 GiB the chart once asked for ~0.6 CPU of
+# idle use. install-k8s.sh's BASE_* constants must equal the render
+# (test_install_k8s_defaults_work.py measures both). The one number that is not
+# slack is the orchestrator's 2Gi limit: concurrent table loads are sized against
+# it, so shrinking it costs throughput.
 
 apiGateway:
   enabled: true
   replicaCount: 2
   image: { repository: api-gateway, tag: "" }
+  # Per replica; temporal.sqlPool has the whole budget.
+  dbPool: { maxOpenConns: 10, maxIdleConns: 4 }
   resources:
-    requests: { cpu: 200m, memory: 384Mi }
+    requests: { cpu: 50m, memory: 128Mi }
     limits: { memory: 1Gi }
   service: { type: ClusterIP, port: 8080 }
   # Comma-separated browser origins allowed to call the API. Defaults to
@@ -624,8 +654,9 @@ orchestrator:
   # every connector independently. Scale only after measuring.
   replicaCount: 1
   image: { repository: orchestrator, tag: "" }
+  dbPool: { maxOpenConns: 10, maxIdleConns: 4 }
   resources:
-    requests: { cpu: 500m, memory: 1Gi }
+    requests: { cpu: 200m, memory: 512Mi }
     limits: { memory: 2Gi }
   service: { type: ClusterIP, port: 8080 }
   # Empty = the binary's own cgroup-aware sizing. That sizing reads
@@ -646,8 +677,9 @@ temporalAdapter:
   enabled: true
   replicaCount: 1
   image: { repository: temporal-adapter, tag: "" }
+  dbPool: { maxOpenConns: 6, maxIdleConns: 3 }
   resources:
-    requests: { cpu: 200m, memory: 384Mi }
+    requests: { cpu: 25m, memory: 64Mi }
     limits: { memory: 768Mi }
 
 frontend:
@@ -655,7 +687,7 @@ frontend:
   replicaCount: 2
   image: { repository: frontend, tag: "" }
   resources:
-    requests: { cpu: 100m, memory: 256Mi }
+    requests: { cpu: 25m, memory: 128Mi }
     limits: { memory: 768Mi }
   service: { type: ClusterIP, port: 3000 }
   # Browser-visible URLs. These are baked into what the browser calls, so they
@@ -721,11 +753,12 @@ ollama:
 #   llm-service, planner  → ghcr.io/rsync-ai/llm-service-oss     (Dockerfile.community)
 #   tool-generator        → ghcr.io/rsync-ai/connector-lifecycle (Dockerfile.oss)
 #
-# Both are built by the publish matrix (.github/workflows/docker-publish.yml) and
-# both are allowlist builds that omit the connector-generation moat. The omitted
-# set is llm-service/oss-strip-list.txt, and llm-service/tests/test_oss_image_boundary.py
-# fails if any tracked source file is neither shipped nor stripped — so a new
-# module cannot drift into either image unnoticed.
+# Both are built by the publish matrix (.github/workflows/docker-publish.yml).
+# llm-service-oss COPYs all of src/ (less llm-service/.dockerignore), and
+# llm-service/tests/test_oss_image_boundary.py fails if a tracked source file
+# misses it, so a new module cannot go missing unnoticed; connector-lifecycle is
+# an allowlist of it. The AI connector generator is in llm-service-oss since
+# v0.3.0, but this chart does not run it — see templates/apps/generation.yaml.
 #
 # On by default because /chat is the product's ONLY pipeline-creation path
 # (frontend/src/app/(dashboard)/page.tsx:272 and :482 both link to /chat). With
@@ -764,7 +797,7 @@ generation:
   llmService:
     replicaCount: 1
     resources:
-      requests: { cpu: 250m, memory: 768Mi }
+      requests: { cpu: 50m, memory: 256Mi }
       limits: { memory: 1536Mi }
   toolGenerator:
     # Deliberately not the same image as the other two. This pod only needs the
@@ -802,12 +835,12 @@ generation:
     # `connectors.fleet` and the JIT path is never reached at all.
     managedConnectors: false
     resources:
-      requests: { cpu: 200m, memory: 512Mi }
+      requests: { cpu: 25m, memory: 128Mi }
       limits: { memory: 1Gi }
   planner:
     replicaCount: 1
     resources:
-      requests: { cpu: 100m, memory: 384Mi }
+      requests: { cpu: 25m, memory: 160Mi }
       limits: { memory: 768Mi }
 
   # Applied to all three generation pods. The tier has a large env surface
@@ -855,9 +888,9 @@ connectors:
   # by the publish matrix (.github/workflows/docker-publish.yml, service
   # `connector-seed`); it was missing there until the chart was cross-checked
   # against that matrix, which is the only reason to state it here explicitly.
-  # Safe to publish: Dockerfile.seed allowlist-COPYs public/ + internal/ +
-  # schemas/ + base_connector.py and excludes the generators/ + oauth/ moat, so it
-  # carries none of what keeps llm-service unpublished (see `generation` above).
+  # Dockerfile.seed allowlist-COPYs public/ + internal/ + schemas/ +
+  # base_connector.py + the oauth/ provider registry api-gateway reads (env-var
+  # names, never a secret); generators/ is left out.
   catalog:
     image: { repository: connector-seed, tag: "" }
 
@@ -872,14 +905,14 @@ connectors:
     # writes plain JSON. Safe to flip either way: the reader autodetects both.
     claimCheckGzip: true
     resources:
-      requests: { cpu: 50m, memory: 128Mi }
+      requests: { cpu: 10m, memory: 32Mi }
       limits: { memory: 512Mi }
 
   # The zero-credential demo source: the only connector whose auth_type is
   # "none", so it is the one thing a fresh cluster can run a pipeline against
   # before the operator has produced a secret. Stdlib-only Python serving three
-  # in-memory tables, which is why the requests are a tenth of the other
-  # connectors'.
+  # in-memory tables, which is why its memory request is under half of the
+  # other connectors'.
   #
   # Default true on purpose. The catalog the connector-seed image bakes is the
   # same on Kubernetes as on compose, so the UI offers sample-data either way;
@@ -913,6 +946,10 @@ connectors:
     kafkaConnect:
       image: { repository: kafka-connect, tag: "" }
       groupId: rsync-connect-cluster
+      # Partitions of Connect's offsets and status topics (Connect's own
+      # defaults: 25 and 5). Applied only when Connect creates the topics.
+      offsetStoragePartitions: 5
+      statusStoragePartitions: 1
       # DEPRECATED -- leave empty. The rsync.ai kafka-connect image's own entrypoint
       # builds sasl.jaas.config (and OAuth, and the mTLS keystore) from the
       # KAFKA_* settings; see shared/internal/infra/kafka-connect/connect-entrypoint.sh.
@@ -940,18 +977,21 @@ connectors:
         # Overrides global.storageClass for this volume only. Empty = inherit it.
         storageClass: ""
       resources:
-        requests: { cpu: 300m, memory: 1Gi }
+        requests: { cpu: 50m, memory: 896Mi }
         limits: { memory: 1536Mi }
     debezium:
       image: { repository: mcp-debezium, tag: "" }
       resources:
-        requests: { cpu: 50m, memory: 128Mi }
+        requests: { cpu: 10m, memory: 64Mi }
         limits: { memory: 512Mi }
     sink:
       image: { repository: mcp-kafka-sink, tag: "" }
       replicaCount: 1
+      # Per sink WORKER: the pod runs one worker per running CDC sink, and each
+      # opens its own ledger pool on pipeline_db.
+      dbPool: { maxOpenConns: 10, maxIdleConns: 5 }
       resources:
-        requests: { cpu: 100m, memory: 256Mi }
+        requests: { cpu: 25m, memory: 96Mi }
         limits: { memory: 768Mi }
 
   # The source/destination connectors your pipelines actually use.
@@ -969,14 +1009,15 @@ connectors:
   # is Kafka or Postgres.
   # Empty by default, and that is a resource decision rather than a missing
   # prerequisite: all 20 connector images publish to ghcr.io/rsync-ai, but
-  # running all 20 would cost ~1 GB of the target 16 GB node before a single row
-  # moves. Declare only the connectors your pipelines actually name.
+  # running all 20 would reserve 20 x 80Mi = 1.6 GiB of an 8 GB node's requests
+  # before a single row moves. Declare only the connectors your pipelines
+  # actually name.
   fleet: []
   #  - id: postgresql
   #    version: v1.0.0
   #    image: { repository: mcp-postgresql, tag: "" }
   #    resources:
-  #      requests: { cpu: 50m, memory: 96Mi }
+  #      requests: { cpu: 10m, memory: 80Mi }
   #      limits:   { memory: 256Mi }
   #    env: {}
   #  - id: aws-s3
@@ -1016,7 +1057,7 @@ demo:
   # A role of its own, not the control-plane `rsync` user.
   username: rsync_demo
   resources:
-    requests: { cpu: 50m, memory: 128Mi }
+    requests: { cpu: 25m, memory: 64Mi }
     limits: { memory: 256Mi }
   persistence:
     size: 2Gi

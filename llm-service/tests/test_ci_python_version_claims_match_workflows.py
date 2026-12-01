@@ -20,9 +20,9 @@ agrees.
 THE PUBLIC CUT. Both scanned files are on `scripts/flip/excludes.txt`, so this guard's
 entire subject is gone in the public repo. The earlier note here said "whoever runs the
 public flip removes this guard alongside them", and that turned out not to be available:
-excludes.txt is forbidden from naming anything under `llm-service/` (that tree is cut by
-`oss-strip-list.txt` instead, because a whole-directory entry there would delete the build
-context of a published image), and this file lives under `llm-service/tests/`. So it
+excludes.txt is forbidden from naming anything under `llm-service/` (an entry there would
+delete the build context of a published image), and this file lives under
+`llm-service/tests/`. So it
 cannot be cut -- it ships, and it must skip cleanly instead of erroring.
 
 The skip is all-or-nothing across `SCANNED`, keyed on those files' own existence and

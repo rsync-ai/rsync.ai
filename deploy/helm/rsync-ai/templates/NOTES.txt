@@ -111,11 +111,12 @@ Read these before you call it working
    Both are published by this repo's release workflow, so there is nothing here
    for you to build by hand.
 
-   What the tier does NOT do: generate a brand-new connector from an API spec.
-   Both images are built from allowlists that omit the connector-generation
-   package (llm-service/oss-strip-list.txt). Everything else is present — /chat
-   pipeline creation, the Data Explorer, NL→SQL and the planner. For connectors,
-   use connectors.fleet, the same catalog the cloud runs.
+   What the tier does NOT do: generate and keep a new connector. tool-generator
+   converts an uploaded OpenAPI spec but keeps nothing, because each pod reads
+   its own copy of the connector catalog; the AI connector generator runs on a
+   Docker Compose install. Everything else is present — /chat pipeline
+   creation, the Data Explorer, NL→SQL and the planner. For connectors, use
+   connectors.fleet, the same catalog the cloud runs.
 {{- end }}
 
 {{- if .Values.demo.enabled }}

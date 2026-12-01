@@ -355,7 +355,7 @@ def test_the_bind_address_reaches_the_env_file():
     )
 
 
-def _drive_wait_healthy(tmp_path, curl_body, env=None):
+def _drive_wait_healthy(tmp_path, curl_body, env=None, docker_body=None):
     """Run the real `wait_healthy` with `curl` stubbed, and report its exit status.
 
     Same technique as `_drive_prompt_env` above, for the same reason: what matters
@@ -370,6 +370,9 @@ def _drive_wait_healthy(tmp_path, curl_body, env=None):
         assignable, and the deadline is computed from it, so time passes without
         elapsing. This is also why the deadline must be wall-clock: a loop that
         counts its own sleeps cannot be driven this way and could not be tested.
+      * `docker` -- `wait_healthy` asks compose which services are still
+        `starting`. The default stub answers nothing (no healthchecked service
+        pending), so the gateway probe alone decides, as it did before.
     """
     lib = tmp_path / "lib.sh"
     lib.write_text("\n".join(INSTALL_SH.read_text().splitlines()[:-1]) + "\n")
@@ -379,15 +382,19 @@ def _drive_wait_healthy(tmp_path, curl_body, env=None):
         "TTY_OK=0\n"
         f'source "{lib}" >/dev/null 2>&1\n'
         f'INSTALL_DIR="{tmp_path}"\n'
+        # Non-empty: `"${COMPOSE_ARGS[@]}"` on an empty array is an unbound
+        # variable under `set -u` in bash 3.2, which is macOS's /bin/bash.
+        'COMPOSE_ARGS=( -f compose.yml )\n'
         'COMPOSE_CMD="docker compose "\n'
         f"{curl_body}\n"
+        f"{docker_body or 'docker() { return 0; }'}\n"
         "sleep() { SECONDS=$(( SECONDS + 60 )); }\n"
         # `source` ran install.sh's own `set -euo pipefail` in THIS shell, so a
         # non-zero wait_healthy would abort the driver before it could report the
         # status -- silently, since its output is redirected. `|| rc=$?` is a
         # condition context, which errexit exempts.
         "rc=0\n"
-        "wait_healthy >/dev/null 2>&1 || rc=$?\n"
+        f'wait_healthy >"{tmp_path}/wait.out" 2>&1 || rc=$?\n'
         'printf "RC=%s\\n" "$rc"\n'
         'printf "REASON=%s\\n" "${READY_REASON:-}"\n'
     )
@@ -404,6 +411,7 @@ def _drive_wait_healthy(tmp_path, curl_body, env=None):
         f"the driver produced no status.\n"
         f"stdout={proc.stdout!r}\nstderr={proc.stderr[-2000:]!r}"
     )
+    out["OUTPUT"] = (tmp_path / "wait.out").read_text()
     return out
 
 
@@ -462,6 +470,106 @@ def test_a_gateway_that_is_up_but_has_no_database_is_not_ready(tmp_path):
         "503 body, and the failure banner has nothing else to tell the operator. "
         f"Got: {out['REASON']!r}"
     )
+
+
+def _docker_health(tmp_path, starting_polls, settled="healthy"):
+    """`docker` stub for `compose ps`: kafka-connect is `starting` for the first
+    `starting_polls` calls, then `settled`.
+
+    The count lives in a file because every poll runs inside `$(...)`, a subshell
+    whose variables die with it -- a shell counter would read 1 forever.
+    """
+    calls = tmp_path / "docker.calls"
+    body = (
+        "docker() {\n"
+        f'  local n; n=$(cat "{calls}" 2>/dev/null || echo 0); n=$(( n + 1 ))\n'
+        f'  echo "$n" > "{calls}"\n'
+        f"  if (( n <= {starting_polls} )); then state=starting; else state={settled}; fi\n"
+        "  printf 'api-gateway healthy\\nkafka-connect %s\\nfrontend \\n' \"$state\"\n"
+        "}"
+    )
+    return body, calls
+
+
+def test_wait_healthy_waits_for_a_service_still_starting(tmp_path):
+    """A ready gateway is not the whole stack.
+
+    On a fresh 2 vCPU / 8 GB install the gateway answered /ready while
+    kafka-connect (60 s start period, 30 s interval) was still `starting`, and the
+    installer printed "rsync.ai is up!" anyway. The user's first CDC pipeline then
+    met a Connect that was not there yet. The wait must keep polling until the
+    healthcheck settles, inside the same deadline.
+    """
+    body, calls = _docker_health(tmp_path, starting_polls=2)
+    out = _drive_wait_healthy(tmp_path, _CURL_READY, docker_body=body)
+    assert out["RC"] == "0", out["OUTPUT"]
+    assert "Waiting for kafka-connect" in out["OUTPUT"], out["OUTPUT"]
+    assert int(calls.read_text()) >= 3, (
+        "compose was asked about health fewer than three times, so the installer "
+        "did not wait for kafka-connect to leave `starting`."
+    )
+    assert "Still starting" not in out["OUTPUT"], out["OUTPUT"]
+    assert "rsync.ai is up!" in out["OUTPUT"], out["OUTPUT"]
+
+
+def test_wait_healthy_names_a_service_that_never_finished_starting(tmp_path):
+    """Out of time is a warning with a name, never a silent "up!".
+
+    The app is usable without kafka-connect, so this must not fail the install --
+    but the user has to be told which service is still coming up.
+    """
+    body, _ = _docker_health(tmp_path, starting_polls=10_000)
+    out = _drive_wait_healthy(tmp_path, _CURL_READY, docker_body=body)
+    assert out["RC"] == "0", out["OUTPUT"]
+    assert "Still starting: kafka-connect" in out["OUTPUT"], out["OUTPUT"]
+    assert "CDC pipelines can start once kafka-connect is healthy" in out["OUTPUT"]
+
+
+def test_wait_healthy_names_an_unhealthy_service(tmp_path):
+    body, _ = _docker_health(tmp_path, starting_polls=0, settled="unhealthy")
+    out = _drive_wait_healthy(tmp_path, _CURL_READY, docker_body=body)
+    assert out["RC"] == "0", out["OUTPUT"]
+    assert "Unhealthy: kafka-connect" in out["OUTPUT"], out["OUTPUT"]
+
+
+def test_wait_healthy_with_nothing_pending_says_up_and_nothing_else(tmp_path):
+    """The control for the three above: a settled stack gets no extra lines."""
+    body, _ = _docker_health(tmp_path, starting_polls=0)
+    out = _drive_wait_healthy(tmp_path, _CURL_READY, docker_body=body)
+    assert out["RC"] == "0", out["OUTPUT"]
+    assert "rsync.ai is up!" in out["OUTPUT"]
+    for noise in ("Waiting for kafka-connect", "Still starting", "Unhealthy"):
+        assert noise not in out["OUTPUT"], out["OUTPUT"]
+
+
+def test_a_finished_init_container_is_not_reported_as_stopped(tmp_path):
+    """`stopped_containers` lists what died, not what finished.
+
+    Every clean install printed "These containers are not running:" over
+    minio-init, connector-seed and blob-staging-init -- one-shot jobs that exited
+    0 because they were done. A warning that fires on every success teaches the
+    reader to skip it, and then it is useless on the install that really broke.
+    """
+    lib = tmp_path / "lib.sh"
+    lib.write_text("\n".join(INSTALL_SH.read_text().splitlines()[:-1]) + "\n")
+    driver = tmp_path / "drive_stopped.sh"
+    driver.write_text(
+        "set -uo pipefail\n"
+        "TTY_OK=0\n"
+        f'source "{lib}" >/dev/null 2>&1\n'
+        f'INSTALL_DIR="{tmp_path}"\n'
+        "COMPOSE_ARGS=( -f compose.yml )\n"
+        "docker() {\n"
+        "  printf '%s\\n' 'minio-init exited 0' 'connector-seed exited 0' \\\n"
+        "    'api-gateway running 0' 'orchestrator exited 1' 'kafka-connect restarting 137'\n"
+        "}\n"
+        "stopped_containers\n"
+    )
+    proc = subprocess.run(["bash", str(driver)], capture_output=True, text=True, timeout=60)
+    assert proc.stdout.splitlines() == [
+        "    orchestrator (exited, exit 1)",
+        "    kafka-connect (restarting, exit 137)",
+    ], f"stdout={proc.stdout!r} stderr={proc.stderr[-1000:]!r}"
 
 
 def test_the_health_check_also_probes_the_url_it_prints(tmp_path):

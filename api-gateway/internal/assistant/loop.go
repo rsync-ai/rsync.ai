@@ -158,7 +158,7 @@ func (s *Service) ask(c *gin.Context, ctx context.Context, q question) (*Answer,
 		return nil, err
 	}
 	q.model = handlers.AskModel{Entry: q.entry, Model: model, Key: handlers.AskKey(key)}
-	specs := s.opts.Tools.ToolSpecs()
+	specs := s.opts.Tools.ToolSpecs(ctx)
 	tools := make([]Tool, 0, len(specs)+2)
 	offered := make(map[string]bool, len(specs)+2)
 	guideOf := make(map[string]string, len(specs))

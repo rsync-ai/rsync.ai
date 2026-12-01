@@ -111,5 +111,5 @@ spec:
           FastAPI + pydantic), so 256Mi is roughly six times the floor.
           */}}
           resources:
-            {{- toYaml ($c.resources | default (dict "requests" (dict "cpu" "50m" "memory" "96Mi") "limits" (dict "memory" "256Mi"))) | nindent 12 }}
+            {{- toYaml ($c.resources | default (dict "requests" (dict "cpu" "10m" "memory" "80Mi") "limits" (dict "memory" "256Mi"))) | nindent 12 }}
 {{- end }}

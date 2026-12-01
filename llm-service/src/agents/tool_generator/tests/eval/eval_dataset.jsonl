@@ -1,0 +1,80 @@
+{"id": "shopify_admin_graphql_url", "kind": "url_only", "url": "https://shopify.dev/docs/api/admin-graphql/latest/queries/order", "expected_protocol": "graphql", "min_confidence": 0.6}
+{"id": "github_graphql_url", "kind": "url_only", "url": "https://api.github.com/graphql", "expected_protocol": "graphql", "min_confidence": 0.7}
+{"id": "linear_graphql_url", "kind": "url_only", "url": "https://api.linear.app/graphql", "expected_protocol": "graphql", "min_confidence": 0.7}
+{"id": "hasura_graphql_url", "kind": "url_only", "url": "https://example.hasura.app/v1/graphql", "expected_protocol": "graphql", "min_confidence": 0.7}
+{"id": "graphiql_endpoint", "kind": "url_only", "url": "https://api.example.com/graphiql", "expected_protocol": "graphql", "min_confidence": 0.6}
+{"id": "stripe_rest", "kind": "url_only", "url": "https://api.stripe.com/v1/charges", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "github_rest", "kind": "url_only", "url": "https://api.github.com/repos/foo/bar", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "hubspot_rest", "kind": "url_only", "url": "https://api.hubapi.com/crm/v3/objects/contacts", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "petstore_openapi_json", "kind": "url_only", "url": "https://petstore.swagger.io/openapi.json", "expected_protocol": "openapi", "min_confidence": 0.8}
+{"id": "swagger_yaml", "kind": "url_only", "url": "https://api.example.com/swagger.yaml", "expected_protocol": "openapi", "min_confidence": 0.8}
+{"id": "shopify_html_block", "kind": "html_only", "html": "<pre><code class=\"language-graphql\">type Query { order(id: ID!): Order } scalar Money</code></pre>", "expected_protocol": "graphql", "min_confidence": 0.4}
+{"id": "github_sdl_block", "kind": "html_only", "html": "<pre>type Query { viewer: User! } scalar URI scalar DateTime type User { login: String }</pre>", "expected_protocol": "graphql", "min_confidence": 0.4}
+{"id": "stripe_curl_block", "kind": "html_only", "html": "<pre>curl https://api.stripe.com/v1/charges -d amount=2000</pre>", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "shopify_combined", "kind": "url_and_html", "url": "https://shopify.dev/docs/api/admin-graphql", "html": "<pre><code class=\"language-graphql\">type Query { order(id: ID!): Order } type Mutation { orderUpdate(input: OrderInput!): OrderUpdatePayload }</code></pre>", "expected_protocol": "graphql", "min_confidence": 0.85}
+{"id": "github_graphql_combined", "kind": "url_and_html", "url": "https://api.github.com/graphql", "html": "<pre>type Query { viewer: User! } scalar URI</pre>", "expected_protocol": "graphql", "min_confidence": 0.85}
+{"id": "stripe_rest_combined", "kind": "url_and_html", "url": "https://api.stripe.com/v1", "html": "<pre>curl https://api.stripe.com/v1/charges -d amount=2000</pre>", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "introspection_only", "kind": "live_evidence", "evidence_protocol": "graphql", "evidence_weight": 1.0, "expected_protocol": "graphql", "min_confidence": 0.95}
+{"id": "url_path_only_graphql", "kind": "url_only", "url": "https://acme.myshopify.com/admin/api/2024-10/graphql.json", "expected_protocol": "graphql", "min_confidence": 0.7}
+{"id": "rest_v3_versioned", "kind": "url_only", "url": "https://api.example.com/v3/users/123", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "graphql_with_curl_example", "kind": "url_and_html", "url": "https://api.example.com/graphql", "html": "<pre>curl -X POST https://api.example.com/graphql -d '{\"query\": \"{ __typename }\"}'</pre>", "expected_protocol": "graphql", "min_confidence": 0.7}
+{"id": "notion_rest_v1_databases", "kind": "url_only", "url": "https://api.notion.com/v1/databases/abc/query", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "airtable_rest_v0_records", "kind": "url_only", "url": "https://api.airtable.com/v0/appXYZ/tblABC", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "asana_rest_api_v1_tasks", "kind": "url_only", "url": "https://app.asana.com/api/1.0/tasks", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "hubspot_rest_v3_contacts", "kind": "url_only", "url": "https://api.hubapi.com/crm/v3/objects/contacts", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "intercom_rest_contacts", "kind": "url_only", "url": "https://api.intercom.io/contacts", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "zendesk_rest_tickets", "kind": "url_only", "url": "https://acme.zendesk.com/api/v2/tickets.json", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "slack_rest_chat_post", "kind": "url_only", "url": "https://slack.com/api/chat.postMessage", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "trello_rest_v1_cards", "kind": "url_only", "url": "https://api.trello.com/1/cards/abc123", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "pipedrive_rest_v1_deals", "kind": "url_only", "url": "https://api.pipedrive.com/v1/deals", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "twilio_rest_messages", "kind": "url_only", "url": "https://api.twilio.com/2010-04-01/Accounts/abc/Messages.json", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "sendgrid_rest_v3_mail_send", "kind": "url_only", "url": "https://api.sendgrid.com/v3/mail/send", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "mailchimp_rest_v3_lists", "kind": "url_only", "url": "https://us1.api.mailchimp.com/3.0/lists", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "salesforce_rest_v55", "kind": "url_only", "url": "https://acme.my.salesforce.com/services/data/v55.0/sobjects/Account", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "atlassian_jira_rest_v3", "kind": "url_only", "url": "https://acme.atlassian.net/rest/api/3/issue", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "atlassian_confluence_rest_v2", "kind": "url_only", "url": "https://acme.atlassian.net/wiki/api/v2/pages", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "monday_graphql_url", "kind": "url_only", "url": "https://api.monday.com/v2/graphql", "expected_protocol": "graphql", "min_confidence": 0.7}
+{"id": "contentful_graphql_url", "kind": "url_only", "url": "https://graphql.contentful.com/content/v1/spaces/abc/environments/master", "expected_protocol": "graphql", "min_confidence": 0.6}
+{"id": "fauna_graphql_url", "kind": "url_only", "url": "https://graphql.fauna.com/graphql", "expected_protocol": "graphql", "min_confidence": 0.7}
+{"id": "dgraph_graphql_url", "kind": "url_only", "url": "https://acme.us-east-1.aws.cloud.dgraph.io/graphql", "expected_protocol": "graphql", "min_confidence": 0.6}
+{"id": "supabase_graphql_url", "kind": "url_only", "url": "https://abc.supabase.co/graphql/v1", "expected_protocol": "graphql", "min_confidence": 0.7}
+{"id": "openapi_v3_explicit_url", "kind": "url_only", "url": "https://api.example.com/openapi/v3.json", "expected_protocol": "openapi", "min_confidence": 0.7}
+{"id": "swagger_v2_explicit_url", "kind": "url_only", "url": "https://api.example.com/swagger/v2.json", "expected_protocol": "openapi", "min_confidence": 0.7}
+{"id": "openapi_yaml_at_root", "kind": "url_only", "url": "https://api.example.com/openapi.yaml", "expected_protocol": "openapi", "min_confidence": 0.8}
+{"id": "swagger_ui_path", "kind": "url_only", "url": "https://api.example.com/swagger-ui", "expected_protocol": "openapi", "min_confidence": 0.4}
+{"id": "stoplight_io_docs", "kind": "url_only", "url": "https://docs.stoplight.io/api/openapi.json", "expected_protocol": "openapi", "min_confidence": 0.6}
+{"id": "graphql_sdl_with_input_types", "kind": "html_only", "html": "<pre>input UserFilter { name: String email: String }\ntype Query { users(filter: UserFilter): [User!]! }</pre>", "expected_protocol": "graphql", "min_confidence": 0.5}
+{"id": "graphql_sdl_with_interfaces", "kind": "html_only", "html": "<pre>interface Node { id: ID! }\ntype User implements Node { id: ID! email: String! }</pre>", "expected_protocol": "graphql", "min_confidence": 0.5}
+{"id": "graphql_sdl_directives", "kind": "html_only", "html": "<pre>directive @deprecated on FIELD\ntype Query { oldField: String @deprecated }</pre>", "expected_protocol": "graphql", "min_confidence": 0.5}
+{"id": "openapi_paths_block_html", "kind": "html_only", "html": "<pre>openapi: 3.0.0\npaths:\n  /users:\n    get:\n      responses:\n        '200':\n          description: ok</pre>", "expected_protocol": "openapi", "min_confidence": 0.6}
+{"id": "swagger_definitions_block_html", "kind": "html_only", "html": "<pre>swagger: '2.0'\ndefinitions:\n  User:\n    type: object</pre>", "expected_protocol": "openapi", "min_confidence": 0.6}
+{"id": "rest_post_curl_with_json", "kind": "html_only", "html": "<pre>curl -X POST https://api.example.com/users -H 'Content-Type: application/json' -d '{\"name\":\"x\"}'</pre>", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "rest_delete_curl", "kind": "html_only", "html": "<pre>curl -X DELETE https://api.example.com/v2/users/123</pre>", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "rest_put_curl", "kind": "html_only", "html": "<pre>curl -X PUT https://api.example.com/v1/items/42 -d '{\"qty\":3}'</pre>", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "rest_get_with_query_params", "kind": "url_only", "url": "https://api.example.com/v1/orders?status=paid&limit=50", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "rest_path_with_filter", "kind": "url_only", "url": "https://api.example.com/v2/products/categories/electronics", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "graphql_url_path_only", "kind": "url_only", "url": "https://api.example.com/graphql/v2", "expected_protocol": "graphql", "min_confidence": 0.6}
+{"id": "graphql_subscriptions_url", "kind": "url_only", "url": "wss://api.example.com/graphql/subscriptions", "expected_protocol": "graphql", "min_confidence": 0.5}
+{"id": "shopify_storefront_graphql", "kind": "url_only", "url": "https://acme.myshopify.com/api/2024-10/graphql.json", "expected_protocol": "graphql", "min_confidence": 0.7}
+{"id": "shopify_admin_versioned_alt", "kind": "url_only", "url": "https://acme.myshopify.com/admin/api/unstable/graphql.json", "expected_protocol": "graphql", "min_confidence": 0.7}
+{"id": "weird_url_with_graphql_substring_but_rest", "kind": "url_and_html", "url": "https://docs.example.com/learn-graphql-with-rest", "html": "<p>This article explains how to build REST APIs while studying GraphQL concepts.</p>", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "negative_login_page", "kind": "url_and_html", "url": "https://example.com/login", "html": "<form action='/login' method='post'><input name='username'><input name='password' type='password'></form>", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "negative_marketing_landing", "kind": "url_and_html", "url": "https://example.com/pricing", "html": "<h1>Plans &amp; Pricing</h1><p>Start with our free tier.</p>", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "negative_blog_post", "kind": "url_and_html", "url": "https://blog.example.com/2024-roadmap", "html": "<article><h1>2024 Roadmap</h1><p>This year we focused on...</p></article>", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "negative_status_page", "kind": "url_and_html", "url": "https://status.example.com", "html": "<div class='incident'>All systems operational</div>", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "negative_terms_of_service", "kind": "url_and_html", "url": "https://example.com/terms", "html": "<h1>Terms of Service</h1><p>Welcome to our service...</p>", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "edge_jsonrpc_url", "kind": "url_only", "url": "https://api.example.com/jsonrpc/v1", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "edge_grpc_url", "kind": "url_only", "url": "grpc://api.example.com:443/UserService/GetUser", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "edge_soap_wsdl_url", "kind": "url_only", "url": "https://api.example.com/service.asmx?wsdl", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "openapi_introspection_live", "kind": "live_evidence", "evidence_protocol": "openapi", "evidence_weight": 1.0, "expected_protocol": "openapi", "min_confidence": 0.9}
+{"id": "rest_introspection_live", "kind": "live_evidence", "evidence_protocol": "rest", "evidence_weight": 0.5, "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "graphql_introspection_weak_evidence", "kind": "live_evidence", "evidence_protocol": "graphql", "evidence_weight": 0.4, "expected_protocol": "graphql", "min_confidence": 0.4}
+{"id": "github_graphql_v4_url", "kind": "url_only", "url": "https://api.github.com/graphql/v4", "expected_protocol": "graphql", "min_confidence": 0.6}
+{"id": "shopify_html_with_mutation", "kind": "html_only", "html": "<pre>mutation { orderUpdate(input: { id: \"ABC\" }) { order { id } } }</pre>", "expected_protocol": "graphql", "min_confidence": 0.4}
+{"id": "shopify_html_with_query_variables", "kind": "html_only", "html": "<pre>query GetOrder($id: ID!) { order(id: $id) { id name } }</pre>", "expected_protocol": "graphql", "min_confidence": 0.4}
+{"id": "openapi_components_block", "kind": "html_only", "html": "<pre>components:\n  schemas:\n    Pet:\n      type: object\n      properties:\n        id: { type: integer }</pre>", "expected_protocol": "openapi", "min_confidence": 0.5}
+{"id": "swagger_redoc_path", "kind": "url_only", "url": "https://api.example.com/redoc", "expected_protocol": "openapi", "min_confidence": 0.3}
+{"id": "rapidoc_path", "kind": "url_only", "url": "https://api.example.com/rapidoc", "expected_protocol": "openapi", "min_confidence": 0.3}
+{"id": "rest_oauth_token_endpoint", "kind": "url_only", "url": "https://api.example.com/oauth/token", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "rest_webhook_endpoint", "kind": "url_only", "url": "https://api.example.com/webhooks/incoming/abc-123", "expected_protocol": "rest", "min_confidence": 0.0}
+{"id": "graphql_apollo_engine_path", "kind": "url_only", "url": "https://engine.apollographql.com/api/graphql", "expected_protocol": "graphql", "min_confidence": 0.6}

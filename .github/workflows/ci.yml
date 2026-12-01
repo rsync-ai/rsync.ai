@@ -531,8 +531,16 @@ jobs:
         # tests" on 4 workers. Installed here, not in "Install dependencies", for the
         # same reason as the drivers -- a venv cache HIT skips that step.
         run: pip install pymongo 'setuptools<81' 'pytest-xdist>=3.8'
-      # No Python dead-code step: that check measures reach from entrypoints
-      # this tree does not ship, so it runs in the repository that has them.
+      # The Python twin of the go job's deadcode step, and a step in this job
+      # for the same reason: the runner queue, not the ~2 s this takes, is what
+      # delays a merge, and this job already has the venv. `python3` is that
+      # venv's (on PATH above); the script pip-installs its pinned vulture into
+      # a temp dir, so requirements.txt and the venv cache key do not change.
+      # Why the allowlist exists and how its stale-line direction doubles as
+      # the control: the script's header.
+      - name: No unreachable Python code (vulture + import reach)
+        if: env.RUN == '1'
+        run: python3 scripts/check-deadcode-python.py
       # Eight cases across six suites are `skipif(shutil.which("helm") is None)`.
       # They render the chart: the documented `helm install` blocks, the four
       # cloud overlays, the external-Postgres TLS wiring, the docker-host
@@ -634,21 +642,14 @@ jobs:
 
           # (1) src/agents world: tests/unit plus the tool_generator suites.
           #
-          # The tool_generator half is assembled into $TG_ARGS instead of being written
-          # inline, and the conditional is not defensive habit -- it is the difference
-          # between a green first public CI run and a red one.
-          # src/agents/tool_generator/tests is on llm-service/oss-strip-list.txt, so the
-          # PUBLIC repo does not have that directory. pytest treats a missing PATH
-          # ARGUMENT as a usage error, not as "nothing to collect": exit code 4,
-          # `ERROR: file or directory not found`, and NOTHING in the invocation runs --
-          # tests/unit and src/agents/planner/ go down with it. A `--ignore=` naming a
-          # path that does not exist is harmless by contrast (exit 0), which is why the
-          # ignores can sit inside the same variable without their own guard.
-          #
-          # Deliberately NOT conditional: tests/unit, the two root test files, and
-          # src/agents/planner/. Dockerfile.community COPYs planner, so it survives the
-          # cut; if any of them ever goes missing that is a real defect and this job
-          # should stay loud about it.
+          # Nothing in this invocation is conditional, the tool_generator suites
+          # included. Until v0.3.0 they sat behind `[ -d "$TG_DIR" ]`: the public cut
+          # stripped src/agents/tool_generator/tests (llm-service/oss-strip-list.txt),
+          # and pytest treats a missing PATH ARGUMENT as a usage error -- exit 4,
+          # `ERROR: file or directory not found`, nothing in the invocation runs. The AI
+          # connector generator ships publicly now and that list is gone, so every path
+          # below exists on both sides of the cut. A missing one is a real defect, and
+          # pytest's exit 4 is exactly the loud failure it should be.
           TG_DIR=src/agents/tool_generator/tests
 
           # The dormant suites, described in the header comment above. Full paths on
@@ -679,24 +680,12 @@ jobs:
             --ignore=src/agents/tool_generator/tests/test_oauth_provider_linkage.py
           "
 
-          TG_ARGS=""
-          if [ -d "$TG_DIR" ]; then
-            TG_ARGS="$TG_DIR/ $TG_IGNORES"
-          else
-            # Printed, not silent. "The suites were stripped" and "the suites vanished"
-            # look identical from the summary line, and this repo has been bitten by
-            # exactly that difference before.
-            echo "NOTE: $TG_DIR is absent -- stripped by llm-service/oss-strip-list.txt."
-            echo "      The tool_generator suites are not part of this tree; everything"
-            echo "      else in this invocation still runs."
-          fi
-
-          # $TG_ARGS is intentionally unquoted: it is a word list, and no path in it
-          # contains a space. Empty expands to nothing, which is the public-repo case.
+          # $TG_IGNORES is intentionally unquoted: it is a word list, and no path in it
+          # contains a space.
           pytest tests/unit \
             test_generated_connectors.py test_connector_resolver.py \
             src/agents/planner/ \
-            $TG_ARGS \
+            "$TG_DIR/" $TG_IGNORES \
             -k "not test_deserialize_wire_format" \
             -v
 
@@ -902,16 +891,21 @@ jobs:
           chmod +x scripts/oss-deploy-smoke.sh
           bash scripts/oss-deploy-smoke.sh
 
-  # OSS moat-leak proof — builds BOTH published llm-service images and proves
-  # neither carries the connector-generation moat.
+  # OSS image proof — builds BOTH published llm-service images and proves each
+  # ships what it claims: the community image the whole AI connector generator
+  # (config included), the lifecycle image a strict subset, and neither one the
+  # learned-API data a running generator writes, a .env file or a test suite.
   #
-  # This job did not exist. scripts/oss-leak-proof-test.sh was referenced in the
-  # comment above and in INVENTORY.md, and run by hand, but no workflow invoked
-  # it -- so the proof standing between the private moat and a public image had
-  # never run in CI even once. No check fails for a step that does not exist,
-  # which is why "the leak test is green" was never a claim anyone could check.
-  # It matters now specifically: the moat becomes irreversibly public the moment
-  # a leaked layer is pushed, and unlike a bug that cannot be fixed forward.
+  # The job name is older than that: until v0.3.0 the public cut withheld the
+  # generator, and this job proved no image carried it. It keeps the name because
+  # branch protection and the run history know it by that name, and "moat-free"
+  # still reads true of what it guards -- nothing private reaches a public layer.
+  # A leaked layer is irreversibly public the moment it is pushed, and unlike a
+  # bug that cannot be fixed forward.
+  #
+  # This job once did not exist: scripts/oss-leak-proof-test.sh was referenced in
+  # the comment above and in INVENTORY.md and run by hand, but no workflow invoked
+  # it, so no check could fail for it.
   #
   # Unlike oss-deploy-smoke (schedule/dispatch only), this is cheap enough for the
   # PR path: it builds two images against a warm layer cache and runs short-lived
@@ -926,7 +920,7 @@ jobs:
   oss-leak-proof:
     name: OSS images are moat-free
     # Guard to the canonical repo: a fork or mirror has no business running this
-    # repo's moat proof against its own docker daemon.
+    # repo's image proof against its own docker daemon.
     #
     # Both halves are load-bearing. `github.repository ==` blocks a mirror's own
     # scheduled run, but on a fork PULL REQUEST it names the BASE repo and evaluates
@@ -988,7 +982,7 @@ jobs:
             echo '::notice title=OSS images are moat-free skipped::no path this job filters on changed'
             echo '`OSS images are moat-free` -- skipped: no path this job filters on changed.' >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Both published OSS images carry none of the moat
+      - name: Both published OSS images ship what they claim
         if: env.RUN == '1'
         run: |
           chmod +x scripts/oss-leak-proof-test.sh

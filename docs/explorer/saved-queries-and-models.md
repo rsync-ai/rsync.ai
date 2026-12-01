@@ -399,19 +399,22 @@ Thirteen properties of that path, each load-bearing:
   it: an empty answer would read as "nothing below" and lose the hop with no error anywhere.
   The run is matched on both the model and the run id, so one model's run cannot wake
   another model's consumers.
-- **A chain is bounded at `maxTriggerChainDepth` = 8**
-  ([:231](../../api-gateway/internal/handlers/saved_query_schedules.go:231)). The depth
+- **A chain is bounded at `maxTriggerChainDepth` = 16**
+  ([:243](../../api-gateway/internal/handlers/saved_query_schedules.go:243)), so a chain a
+  pipeline starts rebuilds up to 17 models. It was 8 until 2026-11-28, and a real gold
+  layer ten models below its pipeline lost its last model every night with nothing
+  circular anywhere: the bound has to sit above the deepest real chain. The depth
   rides on the fan-out argument, then on each child, then on the signal payload, then on the
   run, and `/downstream` adds the hop to the depth the run carried — so a chain is bounded by
   the same number whichever path takes each hop. A hop that dropped it would report a chain eight deep as depth
   zero, and the bound would never fire. It is a backstop, not the
   cycle check: a ring is refused at write time by `checkUpstreamCycle`
-  ([:2637](../../api-gateway/internal/handlers/saved_query_schedules.go:2637)), which is the
+  ([:2831](../../api-gateway/internal/handlers/saved_query_schedules.go:2831)), which is the
   only place a person can be told about it. It walks only schedules that are not `deleted`:
   a deleted schedule keeps its upstream rows, and counting them refused a legitimate edge
   forever. A chain that hits the bound writes a `skipped` run with
   `skip_reason = chain_depth_exceeded` on the model it did not wake. Neither replaces the other — a depth bound alone
-  would let a two-model ring rebuild eight times before stopping, and a write-time check
+  would let a two-model ring rebuild sixteen times before stopping, and a write-time check
   alone cannot bound a chain that is long without being circular.
 - **Retry belongs to the workflow.** It retries a rebuild three times with backoff, and
   spent retries do not fail the run — the completions buffered behind it would go down

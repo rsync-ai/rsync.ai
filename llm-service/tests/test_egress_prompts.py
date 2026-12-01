@@ -28,7 +28,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from _cut_collection import removed_by_the_cut
 from src.egress import EgressRefused, guarded_call
 from src.egress.call_sites import CALL_SITES, REFUSED_PROMPTS
 from src.egress.fields import FIELD_CLASSES, WITHHELD_SQL, FieldRefused, mask_counts, mask_endpoints, project
@@ -367,10 +366,7 @@ def test_every_prompt_file_is_on_a_component_or_refused():
         "Add each to a component in src/egress/call_sites.py with llm_fields tags, "
         "or to REFUSED_PROMPTS."
     )
-    # The public cut strips prompts/tool_generator; its two refused prompts stay listed.
-    stale = sorted(
-        p for p in (set(CENSUS) | REFUSED_PROMPTS) - files if not removed_by_the_cut(f"prompts/{p}.yaml")
-    )
+    stale = sorted((set(CENSUS) | REFUSED_PROMPTS) - files)
     assert not stale, f"the census names prompt(s) with no file: {stale}"
 
 

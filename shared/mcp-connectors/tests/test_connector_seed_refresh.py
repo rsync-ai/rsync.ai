@@ -84,6 +84,45 @@ def test_an_upgrade_refreshes_shipped_connectors_and_keeps_generated_ones(dirs):
     assert (target / STAMP).read_text() != old_stamp
 
 
+REGISTRY = "oauth/providers.json"
+
+
+def test_an_upgrade_keeps_oauth_registrations_made_on_the_install(dirs):
+    """oauth/providers.json is shipped AND written at runtime: the AI connector
+    generator registers each OAuth connector it builds there. Copying the release
+    over it would drop those registrations on every upgrade."""
+    seed, target = dirs
+    _release(seed, "# v0.3.0\n")
+    _write(seed / REGISTRY, '{"github": {}}\n')
+    _seed(seed, target)
+    _write(target / REGISTRY, '{"github": {}, "acme": {}}\n')  # a generated connector registered
+
+    _release(seed, "# v0.3.1\n")
+    _write(seed / REGISTRY, '{"github": {}, "gitlab": {}}\n')
+    out = _seed(seed, target)
+
+    assert (target / REGISTRY).read_text() == '{"github": {}, "acme": {}}\n', out.stdout
+    assert "kept oauth/providers.json" in out.stdout
+    # And the kept copy stays kept on the next upgrade too.
+    _release(seed, "# v0.3.2\n")
+    _seed(seed, target)
+    assert '"acme"' in (target / REGISTRY).read_text()
+
+
+def test_an_untouched_oauth_registry_takes_the_release_copy(dirs):
+    """The control for the test above: a registry nothing wrote to is not frozen."""
+    seed, target = dirs
+    _release(seed, "# v0.3.0\n")
+    _write(seed / REGISTRY, '{"github": {}}\n')
+    _seed(seed, target)
+
+    _release(seed, "# v0.3.1\n")
+    _write(seed / REGISTRY, '{"github": {}, "gitlab": {}}\n')
+    out = _seed(seed, target)
+
+    assert (target / REGISTRY).read_text() == '{"github": {}, "gitlab": {}}\n', out.stdout
+
+
 def test_a_restart_on_the_same_release_changes_nothing(dirs):
     seed, target = dirs
     _release(seed, "# v0.1.7\n")

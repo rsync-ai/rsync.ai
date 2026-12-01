@@ -55,6 +55,21 @@ spec:
         - name: postgres
           image: {{ .Values.postgresql.image | quote }}
           imagePullPolicy: {{ .Values.global.image.pullPolicy }}
+          {{- /*
+            Set when the values set them (values.yaml postgresql.maxConnections).
+            The image entrypoint prefixes `postgres` to args that start with "-".
+          */}}
+          {{- if or .Values.postgresql.maxConnections .Values.postgresql.sharedBuffers }}
+          args:
+            {{- with .Values.postgresql.maxConnections }}
+            - "-c"
+            - {{ printf "max_connections=%v" . | quote }}
+            {{- end }}
+            {{- with .Values.postgresql.sharedBuffers }}
+            - "-c"
+            - {{ printf "shared_buffers=%v" . | quote }}
+            {{- end }}
+          {{- end }}
           securityContext:
 {{- toYaml .Values.global.containerSecurityContext | nindent 12 }}
           env:

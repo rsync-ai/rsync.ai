@@ -1,0 +1,815 @@
+# Externalized Policy for Connector Capabilities
+# Used by the Architect Agent to guide ConnectorSpec generation
+#
+# This file replaces hardcoded logic in agents with configurable rules.
+# VERSION: 1.0
+#
+# Structure:
+# - categories: Configuration per connector category
+# - auth_patterns: Common authentication configurations
+# - validation_rules: Rules for QA validation
+
+categories:
+  relational_db:
+    display_name: "Relational Database"
+    description: "SQL-based relational databases"
+    
+    # Operations
+    source_operations:
+      - export
+      - query
+      - discover_schema
+    destination_operations:
+      - import_data
+      - execute
+    default_source_op: export
+    default_dest_op: import_data
+    
+    # Terminology (used in generated code)
+    terminology:
+      entity: table
+      entity_plural: tables
+      record: row
+      record_plural: rows
+      field: column
+      field_plural: columns
+      
+    # Config fields typically required
+    config_fields:
+      - name: host
+        type: string
+        required: true
+        description: "Database host address"
+      - name: port
+        type: integer
+        required: true
+        description: "Database port"
+      - name: database
+        type: string
+        required: true
+        description: "Database name"
+      - name: user
+        type: string
+        required: true
+        secret: false
+        description: "Database username"
+      - name: password
+        type: string
+        required: true
+        secret: true
+        description: "Database password"
+        
+    # Common dependencies
+    python_dependencies:
+      - "sqlalchemy>=2.0.0"
+      
+    # Examples
+    examples:
+      - mysql
+      - postgresql
+      - oracle
+      - sqlserver
+      - mariadb
+
+  document_db:
+    display_name: "Document Database"
+    description: "NoSQL document-oriented databases"
+    
+    source_operations:
+      - export
+      - find
+      - discover_schema
+    destination_operations:
+      - import_data
+      - insert
+      - update
+    default_source_op: export
+    default_dest_op: import_data
+    
+    terminology:
+      entity: collection
+      entity_plural: collections
+      record: document
+      record_plural: documents
+      field: field
+      field_plural: fields
+      
+    config_fields:
+      - name: connection_uri
+        type: string
+        required: true
+        secret: true
+        description: "MongoDB connection URI"
+      - name: database
+        type: string
+        required: true
+        description: "Database name"
+        
+    python_dependencies:
+      - "pymongo>=4.0.0"
+      
+    examples:
+      - mongodb
+      - couchdb
+      - firebase
+
+  cloud_storage:
+    display_name: "Cloud Storage"
+    description: "Object storage services"
+    
+    source_operations:
+      - export  # REQUIRED by BaseMCPConnector abstract class
+      - read    # Additional helper operation
+      - list
+      - discover_schema
+    destination_operations:
+      - import_data  # REQUIRED by BaseMCPConnector abstract class
+      - write
+      - delete
+    default_source_op: export  # MUST be export - it's an abstract method
+    default_dest_op: import_data
+    
+    terminology:
+      entity: bucket
+      entity_plural: buckets
+      record: object
+      record_plural: objects
+      field: key
+      field_plural: keys
+      
+    config_fields:
+      - name: bucket
+        type: string
+        required: true
+        description: "Bucket name"
+      - name: region
+        type: string
+        required: false
+        description: "AWS region"
+      - name: access_key
+        type: string
+        required: true
+        secret: false
+        description: "Access key ID"
+      - name: secret_key
+        type: string
+        required: true
+        secret: true
+        description: "Secret access key"
+        
+    python_dependencies:
+      - "boto3>=1.26.0"
+      
+    examples:
+      - s3
+      - gcs
+      - azure_blob
+      - minio
+
+  api_saas:
+    display_name: "API/SaaS"
+    description: "REST/HTTP API integrations"
+    
+    source_operations:
+      - export
+      - get
+      - list
+      - discover_schema
+    destination_operations:
+      - import_data
+      - create
+      - update
+      - delete
+    default_source_op: export
+    default_dest_op: import_data
+    
+    terminology:
+      entity: object
+      entity_plural: objects
+      record: record
+      record_plural: records
+      field: property
+      field_plural: properties
+      
+    config_fields:
+      - name: api_key
+        type: string
+        required: true
+        secret: true
+        description: "API Key or Access Token"
+        
+    # Auth patterns specific to API connectors
+    auth_patterns:
+      - type: bearer
+        header_name: "Authorization"
+        header_prefix: "Bearer"
+      - type: api_key
+        header_name: "X-API-Key"
+        header_prefix: ""
+      - type: oauth2
+        scopes_required: true
+        
+    python_dependencies:
+      - "requests>=2.28.0"
+      
+    # Common API objects to look for
+    common_objects:
+      - users
+      - contacts
+      - companies
+      - products
+      - orders
+      - accounts
+      - customers
+      - deals
+      - tickets
+      - leads
+      
+    examples:
+      - hubspot
+      - salesforce
+      - stripe
+      - zendesk
+      - intercom
+      - shopify
+
+  streaming:
+    display_name: "Streaming/Message Queue"
+    description: "Event streaming and message queue systems"
+    
+    source_operations:
+      - consume
+      - subscribe
+      - discover_schema
+    destination_operations:
+      - produce
+      - publish
+    default_source_op: export  # MUST be export - BaseMCPConnector abstract method (consume is additional)
+    default_dest_op: import_data  # MUST be import_data - BaseMCPConnector abstract method (produce is additional)
+    
+    terminology:
+      entity: topic
+      entity_plural: topics
+      record: message
+      record_plural: messages
+      field: field
+      field_plural: fields
+      
+    config_fields:
+      - name: bootstrap_servers
+        type: string
+        required: true
+        description: "Kafka bootstrap servers"
+      - name: topic
+        type: string
+        required: true
+        description: "Topic name"
+        
+    python_dependencies:
+      - "confluent-kafka>=2.0.0"
+      
+    examples:
+      - kafka
+      - kinesis
+      - pubsub
+      - eventbridge
+      - rabbitmq
+
+  data_warehouse:
+    display_name: "Data Warehouse"
+    description: "Cloud data warehouses"
+    
+    source_operations:
+      - export
+      - query
+      - discover_schema
+    destination_operations:
+      - import_data
+      - execute
+    default_source_op: export
+    default_dest_op: import_data
+    
+    terminology:
+      entity: table
+      entity_plural: tables
+      record: row
+      record_plural: rows
+      field: column
+      field_plural: columns
+      
+    config_fields:
+      - name: account
+        type: string
+        required: true
+        description: "Account identifier"
+      - name: warehouse
+        type: string
+        required: true
+        description: "Warehouse name"
+      - name: database
+        type: string
+        required: true
+        description: "Database name"
+      - name: schema
+        type: string
+        required: false
+        default: "PUBLIC"
+        description: "Schema name"
+        
+    python_dependencies:
+      - "sqlalchemy>=2.0.0"
+      
+    examples:
+      - snowflake
+      - bigquery
+      - redshift
+      - databricks
+
+  wide_column_db:
+    display_name: "Wide-Column Database"
+    description: "Column-family NoSQL databases"
+    
+    source_operations:
+      - export
+      - scan
+      - discover_schema
+    destination_operations:
+      - import_data
+      - batch_write
+    default_source_op: export
+    default_dest_op: import_data
+    
+    terminology:
+      entity: table
+      entity_plural: tables
+      record: row
+      record_plural: rows
+      field: column
+      field_plural: columns
+      
+    config_fields:
+      - name: contact_points
+        type: string
+        required: true
+        description: "Comma-separated list of contact points"
+      - name: keyspace
+        type: string
+        required: true
+        description: "Keyspace name"
+        
+    python_dependencies:
+      - "cassandra-driver>=3.28.0"
+      
+    examples:
+      - cassandra
+      - scylla
+      - hbase
+
+
+# =============================================================================
+# Authentication Patterns
+# =============================================================================
+
+auth_patterns:
+  bearer:
+    display_name: "Bearer Token"
+    description: "Standard Bearer token authentication"
+    header_name: "Authorization"
+    header_prefix: "Bearer"
+    env_var_suffix: "API_KEY"
+    
+  api_key:
+    display_name: "API Key"
+    description: "API key in header"
+    header_name: "X-API-Key"
+    header_prefix: ""
+    env_var_suffix: "API_KEY"
+    
+  basic:
+    display_name: "Basic Auth"
+    description: "HTTP Basic Authentication"
+    header_name: "Authorization"
+    header_prefix: "Basic"
+    env_var_suffix_user: "USER"
+    env_var_suffix_pass: "PASSWORD"
+    
+  oauth2:
+    display_name: "OAuth 2.0"
+    description: "OAuth 2.0 flow with refresh tokens"
+    env_var_suffix_client: "CLIENT_ID"
+    env_var_suffix_secret: "CLIENT_SECRET"
+    env_var_suffix_token: "REFRESH_TOKEN"
+
+
+# =============================================================================
+# Validation Rules (used by QA Agent)
+# =============================================================================
+
+validation_rules:
+  # Max time for test_connection
+  connection_timeout_seconds: 30
+  
+  # Max time for discover_schema
+  discovery_timeout_seconds: 60
+  
+  # Required operations that must pass
+  required_operations:
+    - test_connection
+    - validate_config
+    - get_capabilities
+    
+  # Optional but recommended
+  recommended_operations:
+    - discover_schema
+    
+  # Error codes that trigger retry
+  retryable_error_codes:
+    - CONN_TIMEOUT
+    - CONN_REFUSED
+    - AUTH_FAIL  # Could be transient
+    
+  # Error codes that are fatal (no retry)
+  fatal_error_codes:
+    - SYNTAX_ERROR
+    - IMPORT_ERROR
+
+
+# =============================================================================
+# Code Generation Rules
+# =============================================================================
+
+generation_rules:
+  # Base class all connectors must inherit
+  base_class: "BaseMCPConnector"
+  
+  # Required imports in every connector
+  required_imports:
+    - "from typing import Dict, Any, List, Optional"
+    - "import logging"
+    - "import json"
+    
+  # Standard logging setup
+  logging_config: |
+    logging.basicConfig(level=logging.INFO)
+    logger = logging.getLogger(__name__)
+    
+  # Error handling patterns
+  error_handling:
+    wrap_operations: true
+    log_errors: true
+    include_traceback: false  # For security
+
+
+# =============================================================================
+# Capability Inference Rules
+# =============================================================================
+# Used to automatically infer connector capabilities (Source/Destination/CDC)
+# from documentation and operations
+
+capability_inference:
+  # Keywords in documentation that indicate SOURCE capabilities (read data)
+  source_indicators:
+    - "read"
+    - "export"
+    - "query"
+    - "select"
+    - "fetch"
+    - "get"
+    - "extract"
+    - "retrieve"
+    - "pull"
+    - "scan"
+    - "list"
+    
+  # Keywords in documentation that indicate DESTINATION capabilities (write data)
+  destination_indicators:
+    - "write"
+    - "import"
+    - "insert"
+    - "update"
+    - "upsert"
+    - "create"
+    - "load"
+    - "push"
+    - "put"
+    - "save"
+    - "store"
+    - "ingest"
+    
+  # Keywords in documentation that indicate CDC capabilities
+  cdc_indicators:
+    - "cdc"
+    - "change data capture"
+    - "binlog"
+    - "wal"
+    - "write-ahead log"
+    - "change stream"
+    - "event sourcing"
+    - "logical replication"
+    - "transaction log"
+    - "oplog"
+    - "change feed"
+    - "debezium"
+    
+  # Operations that indicate SOURCE capability
+  source_operations:
+    - export
+    - query
+    - read
+    - list
+    - get
+    - fetch
+    - discover_schema
+    - extract
+    - consume
+    - scan
+    - find
+    - select
+    
+  # Operations that indicate DESTINATION capability
+  destination_operations:
+    - import_data
+    - write
+    - insert
+    - update
+    - upsert
+    - delete
+    - create
+    - produce
+    - publish
+    - put
+    - batch_write
+    - execute
+    
+  # Operations that indicate CDC capability
+  cdc_operations:
+    - subscribe
+    - stream
+    - watch
+    - listen
+    - poll
+    - consume_changes
+    - get_changes
+    - sync
+    - replicate
+
+
+# =============================================================================
+# Connector-Specific Overrides
+# =============================================================================
+# For edge cases where automatic inference doesn't work well
+
+connector_overrides:
+  # Debezium is a CDC platform, not a traditional data connector
+  debezium:
+    supports_source: true
+    supports_destination: false
+    supports_cdc: true
+    reason: "CDC platform - streams database changes via Kafka, does not receive data"
+    
+  # Kafka Connect is bidirectional but primarily used for CDC
+  kafka_connect:
+    supports_source: true
+    supports_destination: true
+    supports_cdc: true
+    reason: "Streaming platform with CDC connectors"
+    
+  # Airbyte is a data integration platform
+  airbyte:
+    supports_source: true
+    supports_destination: true
+    supports_cdc: true
+    reason: "Data integration platform with CDC support"
+    
+  # Fivetran is primarily a source connector
+  fivetran:
+    supports_source: true
+    supports_destination: false
+    supports_cdc: true
+    reason: "ELT platform primarily for data extraction with CDC"
+
+
+# =============================================================================
+# Category Default Capabilities
+# =============================================================================
+# Fallback values when inference doesn't produce clear results
+
+category_defaults:
+  relational_db:
+    supports_source: true
+    supports_destination: true
+    supports_cdc: false  # CDC is only advertised for Debezium-supported DBs (see cdc_policy)
+    
+  document_db:
+    supports_source: true
+    supports_destination: true
+    supports_cdc: false  # CDC is only advertised for Debezium-supported DBs (see cdc_policy)
+    
+  cloud_storage:
+    supports_source: true
+    supports_destination: true
+    supports_cdc: false  # Object storage doesn't support real-time changes
+    
+  api_saas:
+    supports_source: true
+    supports_destination: false  # Most APIs are read-only by default
+    supports_cdc: false  # APIs typically don't support CDC
+    
+  streaming:
+    supports_source: true
+    supports_destination: true
+    supports_cdc: false  # CDC is only advertised for Debezium-supported DBs (see cdc_policy)
+    
+  data_warehouse:
+    supports_source: true
+    supports_destination: true
+    supports_cdc: false  # Warehouses typically use batch loading
+    
+  wide_column_db:
+    supports_source: true
+    supports_destination: true
+    supports_cdc: false  # CDC is only advertised for Debezium-supported DBs (see cdc_policy)
+
+# =============================================================================
+# CDC Exposure Policy (Debezium-backed)
+# =============================================================================
+# In rsync-ai, CDC is Debezium-backed and is ONLY exposed for databases in the
+# allowlist below. All other connectors/categories must advertise supports_cdc=false.
+cdc_policy:
+  # Normalized connector names (lowercase, spaces/hyphens -> underscores)
+  debezium_supported_databases:
+    - mysql
+    - postgresql
+    - postgres
+    - sqlserver
+    - mssql
+    - oracle
+    - mongodb
+    - db2
+    - cassandra
+
+# =============================================================================
+# Write Policy for API/SaaS Destination Capability
+# =============================================================================
+# Explicit overrides for write capability detection with precedence order.
+# Precedence (highest to lowest):
+# 1. explicit_deny - Always blocks destination capability
+# 2. explicit_allow - Always permits destination capability
+# 3. threshold_override - Uses detector confidence but with custom threshold
+# 4. detector_score - Standard detection logic with default threshold (0.7)
+write_policy:
+  
+  # Precedence order (for documentation)
+  precedence_order:
+    - explicit_deny      # Highest priority
+    - explicit_allow
+    - threshold_override
+    - detector_score     # Lowest priority (default)
+  
+  # API/SaaS destination overrides
+  api_saas_destination_overrides:
+    
+    # Explicit deny (precedence 1) - Never allow as destination
+    deny:
+      - connector: stripe
+        reason: "Payment processing API, not a data sync destination"
+        reviewed_by: "platform-team"
+        reviewed_at: "2025-01-15"
+        expires_at: "2025-07-15"
+        last_validated_at: "2025-01-15"
+        validation_method: "manual_testing"
+      
+      - connector: twilio
+        reason: "Transactional messaging API, not bulk data destination"
+        reviewed_by: "platform-team"
+        reviewed_at: "2025-01-15"
+        expires_at: "2025-07-15"
+        last_validated_at: "2025-01-15"
+        validation_method: "manual_testing"
+      
+      - connector: sendgrid
+        reason: "Email delivery API, not data storage"
+        reviewed_by: "platform-team"
+        reviewed_at: "2025-01-15"
+        expires_at: "2025-07-15"
+        last_validated_at: "2025-01-15"
+        validation_method: "manual_testing"
+    
+    # Explicit allow (precedence 2) - Always allow as destination
+    allow:
+      - connector: github
+        reason: "Full CRUD on issues/repos/projects, valid data destination"
+        reviewed_by: "platform-team"
+        reviewed_at: "2025-01-15"
+        expires_at: "2025-07-15"
+        last_validated_at: "2025-01-15"
+        validation_method: "manual_testing"
+      
+      - connector: airtable
+        reason: "Database-like API with full record CRUD operations"
+        reviewed_by: "platform-team"
+        reviewed_at: "2025-01-15"
+        expires_at: "2025-07-15"
+        last_validated_at: "2025-01-15"
+        validation_method: "manual_testing"
+      
+      - connector: salesforce
+        reason: "Enterprise CRM with comprehensive bulk data import APIs"
+        reviewed_by: "platform-team"
+        reviewed_at: "2025-01-16"
+        expires_at: "2025-07-16"
+        last_validated_at: "2025-01-16"
+        validation_method: "manual_testing"
+
+      - connector: metabase
+        reason: "Metabase supports creating dashboards/questions via API (treat as destination-capable for dashboard provisioning actions)"
+        reviewed_by: "platform-team"
+        reviewed_at: "2026-01-15"
+        expires_at: "2026-07-15"
+        last_validated_at: "2026-01-15"
+        validation_method: "manual_review"
+    
+    # Threshold override (precedence 3) - Custom confidence threshold
+    threshold_override:
+      - connector: notion
+        threshold: 0.6
+        reason: "Notion API uses different terminology but supports data writes"
+        reviewed_by: "platform-team"
+        reviewed_at: "2025-01-20"
+        expires_at: "2025-07-20"
+        last_validated_at: "2025-01-20"
+        validation_method: "manual_testing"
+      
+      - connector: jira
+        threshold: 0.6
+        reason: "Jira has complex API structure but supports bulk issue creation"
+        reviewed_by: "platform-team"
+        reviewed_at: "2025-01-20"
+        expires_at: "2025-07-20"
+        last_validated_at: "2025-01-20"
+        validation_method: "manual_testing"
+
+# =============================================================================
+# Incremental Sync Policy
+# =============================================================================
+# Defines patterns and defaults for incremental data movement across categories
+
+incremental_sync:
+  # Common timestamp field names (ordered by preference for auto-detection)
+  timestamp_fields:
+    - updated_at
+    - modified_at
+    - modified_date
+    - last_modified
+    - updated_date
+    - changed_at
+    - _updated
+    - modifiedDate
+    - lastModified
+    - update_time
+    - modified_time
+    - mod_time
+    - created_at
+    - timestamp
+  
+  # Common timestamp types (for schema-based detection)
+  timestamp_types:
+    - datetime
+    - timestamp
+    - timestamptz
+    - date
+    - time
+    - datetime64
+    - datetime2
+    - datetimeoffset
+  
+  # Common API incremental parameters (per connector/vendor)
+  api_incremental_params:
+    hubspot: "propertyHistory=true&after="
+    salesforce: "LastModifiedDate>"
+    stripe: "created[gte]="
+    zendesk: "updated_after="
+    github: "since="
+    shopify: "updated_at_min="
+    slack: "oldest="
+    intercom: "updated_since="
+    freshdesk: "updated_since="
+  
+  # Category-specific defaults
+  category_defaults:
+    api_saas:
+      default_incremental_field: "updated_at"
+      default_incremental_param: "updated_since"
+      supports_cursor: true
+    relational_db:
+      default_incremental_field: "updated_at"
+      supports_keyset_paging: true
+    document_db:
+      default_incremental_field: "_updated"
+      supports_keyset_paging: false
+    cloud_storage:
+      default_incremental_field: "last_modified"
+      default_incremental_param: "modified_since"
+    data_warehouse:
+      default_incremental_field: "updated_at"
+      supports_partition_filtering: true

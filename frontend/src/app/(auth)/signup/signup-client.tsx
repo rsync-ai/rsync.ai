@@ -16,6 +16,7 @@ import { safeNextPath, POST_VERIFY_NEXT_KEY } from "@/lib/auth/safe-next"
 import { claimSignedInState } from "@/lib/auth/signed-in-state"
 import { setActiveWorkspaceId } from "@/lib/workspace/active-workspace"
 import { API_GATEWAY_URL } from "@/lib/config/api"
+import { useFlagState } from "@/config/features"
 
 // Self-correcting base URL (see @/lib/config/api): a mis-baked localhost value
 // is ignored in favor of the current origin on a real deployment.
@@ -90,6 +91,11 @@ export default function SignupClient() {
   const [phone, setPhone] = useState("")
   const [country, setCountry] = useState("")
   const [employeeRange, setEmployeeRange] = useState("")
+  // Company, employee range, country and phone are lead fields for the hosted
+  // product. A self-hosted install (one workspace, RSYNC_SINGLE_WORKSPACE) has
+  // no use for them, so they show only once the flags say this is not one.
+  // 'loading' counts as hidden so a self-host never flashes them.
+  const showLeadFields = useFlagState("singleWorkspace") === "off"
   const [loading, setLoading] = useState(false)
   // After signup, if email needs verification, show "check your inbox" screen
   const [pendingVerification, setPendingVerification] = useState(false)
@@ -151,10 +157,12 @@ export default function SignupClient() {
           password,
           first_name: firstName,
           last_name: lastName,
-          company,
-          phone,
-          country,
-          employee_range: employeeRange,
+          ...(showLeadFields && {
+            company,
+            phone,
+            country,
+            employee_range: employeeRange,
+          }),
         }),
       })
 
@@ -342,32 +350,34 @@ export default function SignupClient() {
               </div>
 
               {/* Company + Employee Range */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-2">
-                  <Label htmlFor="company">Company</Label>
-                  <Input
-                    id="company"
-                    type="text"
-                    placeholder="Acme Corp"
-                    value={company}
-                    onChange={(e) => setCompany(e.target.value)}
-                    autoComplete="organization"
-                  />
+              {showLeadFields && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label htmlFor="company">Company</Label>
+                    <Input
+                      id="company"
+                      type="text"
+                      placeholder="Acme Corp"
+                      value={company}
+                      onChange={(e) => setCompany(e.target.value)}
+                      autoComplete="organization"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="employeeRange">Employee Range</Label>
+                    <Select value={employeeRange} onValueChange={setEmployeeRange}>
+                      <SelectTrigger id="employeeRange">
+                        <SelectValue placeholder="Select" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {EMPLOYEE_RANGES.map((r) => (
+                          <SelectItem key={r} value={r}>{r}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="employeeRange">Employee Range</Label>
-                  <Select value={employeeRange} onValueChange={setEmployeeRange}>
-                    <SelectTrigger id="employeeRange">
-                      <SelectValue placeholder="Select" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {EMPLOYEE_RANGES.map((r) => (
-                        <SelectItem key={r} value={r}>{r}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
+              )}
 
               {/* Work Email */}
               <div className="space-y-2">
@@ -384,34 +394,36 @@ export default function SignupClient() {
               </div>
 
               {/* Country + Phone */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-2">
-                  <Label htmlFor="country">Country</Label>
-                  <Select value={country} onValueChange={setCountry}>
-                    <SelectTrigger id="country">
-                      <SelectValue placeholder="Select" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {COUNTRIES.map((c) => (
-                        <SelectItem key={c.code} value={c.code}>
-                          {c.name} ({c.dial})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+              {showLeadFields && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label htmlFor="country">Country</Label>
+                    <Select value={country} onValueChange={setCountry}>
+                      <SelectTrigger id="country">
+                        <SelectValue placeholder="Select" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {COUNTRIES.map((c) => (
+                          <SelectItem key={c.code} value={c.code}>
+                            {c.name} ({c.dial})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="phone">Phone</Label>
+                    <Input
+                      id="phone"
+                      type="tel"
+                      placeholder="555 000 0000"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      autoComplete="tel"
+                    />
+                  </div>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="phone">Phone</Label>
-                  <Input
-                    id="phone"
-                    type="tel"
-                    placeholder="555 000 0000"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    autoComplete="tel"
-                  />
-                </div>
-              </div>
+              )}
 
               {/* Password */}
               <div className="space-y-2">

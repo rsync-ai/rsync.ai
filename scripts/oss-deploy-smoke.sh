@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # REAL /v1/deploy runtime smoke for the OSS connector-lifecycle image.
 #
-# Where oss-leak-proof-test.sh proves the image carries none of the moat AND that `docker
+# Where oss-leak-proof-test.sh proves what the image carries AND that `docker
 # buildx` is *present*, it never actually POSTs /v1/deploy — so it is green-but-blind over
 # the one path the self-host data plane calls (backend-orchestrator -> TOOL_GENERATOR_URL
 # /v1/deploy for self-heal / pinned-version JIT builds). This script closes that gap by
@@ -33,7 +33,7 @@
 # `docker build <ctx> --build-context shared=<public/>` (docker_builder.py
 # _cli_build_with_shared_context) against the MOUNTED docker socket — i.e. the HOST daemon.
 # For that build context + the JIT-started container's network DNS to line up, we mirror
-# docker-compose.oss.yml / docker-compose.quickstart.yml precisely:
+# docker-compose.quickstart.yml precisely:
 #   * seeded connectors live on a named volume mounted at the SAME in-container path the
 #     compose files use: /app/shared/mcp-connectors, with TOOLS_DIR pointed there;
 #   * the lifecycle container AND every JIT connector it starts share ONE user-defined
@@ -172,7 +172,7 @@ docker run --rm \
   ' || { echo "seed failed"; exit 1; }
 ok "seeded /public/$CONNECTOR (+ rsync_protocol, warehouse_adapters.py, base_connector.py)"
 
-# ── isolated network + lifecycle container (mirrors docker-compose.oss.yml tool-generator) ─
+# ── isolated network + lifecycle container (the lifecycle image, run standalone) ─────
 say "RUN lifecycle container in isolation"
 docker network create "$NET" >/dev/null || { echo "network create failed"; exit 1; }
 docker run -d \

@@ -23,12 +23,8 @@ else, and each of them fails SILENTLY when it regresses:
     ConnectorSpec construction, which is a render-time error and not a
     conversion-time one.
 
-THIS SUITE IS COLLECTED IN THE PUBLIC REPO, because `scaffold/` ships there. That
-verdict is not written down anywhere: the import below stays spelled
-`agents.tool_generator.*` so `tests/_cut_collection.py` can see what the file
-reaches into, and `test_the_scaffold_package_is_where_the_cut_detector_can_see_it`
-reads the expected answer out of `oss-strip-list.txt`. Put `scaffold/` back on
-that list and the suite stops being collected publicly with nothing here to edit.
+THIS SUITE RUNS IN THE PUBLIC REPO TOO: `scaffold/` and, since v0.3.0, the rest
+of the generator ship there.
 """
 
 from __future__ import annotations
@@ -42,7 +38,6 @@ import pytest
 # suites are collected first and leave `agents` bound to the generation
 # package's own inner `agents/`, under which `agents.tool_generator` does not
 # exist. `_real_agents_package` explains the whole mechanism.
-from _cut_collection import removed_by_the_cut
 from _real_agents_package import make_agents_tool_generator_importable
 
 make_agents_tool_generator_importable()
@@ -532,10 +527,6 @@ def _assigned_literal(path, name):
     raise AssertionError(f"{name} is not assigned in {path}")
 
 
-@pytest.mark.skipif(
-    removed_by_the_cut("src/agents/tool_generator/utils/openapi_discovery.py"),
-    reason="the public cut strips the discovery path; the scaffold copy is all that ships",
-)
 def test_the_scaffold_reads_incremental_filters_like_the_discovery_path():
     """The scaffold cannot import `openapi_discovery` (it is offline, stdlib only),
     so it keeps its own copy of the same rule; the two must not drift."""
@@ -743,39 +734,3 @@ def test_the_converter_imports_only_the_standard_library():
 
     allowed = {"__future__", "logging", "re", "dataclasses", "typing"}
     assert imported <= allowed, f"non-stdlib imports appeared: {sorted(imported - allowed)}"
-
-
-def test_the_scaffold_package_is_where_the_cut_detector_can_see_it():
-    """`tests/conftest.py` decides this suite's public fate by reading its imports.
-
-    Two separate things, and only the first is fixed. The import above must stay
-    spelled `agents.tool_generator.*`: a bare `from scaffold...` is invisible to
-    the detector, so the suite would be collected in the public repo with nothing
-    to import and turn the whole `llm-service/tests` run into a collection error.
-
-    The verdict itself is NOT fixed, and this assertion used to hard-code it as
-    "ignored" -- true when the scaffolder was written, false one commit later when
-    `scaffold/` was promoted out of `oss-strip-list.txt` so that self-hosted users
-    would actually get it. A test that states today's answer instead of today's
-    rule goes red at the promotion it exists to allow, so the expectation is read
-    from the strip list and inverts on its own if `scaffold/` ever goes back.
-    """
-    import _cut_collection
-
-    here = os.path.abspath(__file__)
-    reaches = _cut_collection._imported_modules(here) or []
-    assert any(m.startswith("agents.tool_generator.scaffold") for m in reaches), (
-        "no absolute `agents.tool_generator.scaffold` import left in this file; the "
-        f"detector cannot see {sorted(set(reaches))} as reaching into the package"
-    )
-
-    stripped = "scaffold" in _cut_collection.STRIPPED_MODULES
-    ignored = os.path.basename(here) in _cut_collection.ignored_modules(
-        os.path.dirname(here)
-    )
-    assert ignored is stripped, (
-        f"oss-strip-list.txt {'strips' if stripped else 'ships'} "
-        f"src/agents/tool_generator/scaffold, so tests/conftest.py should "
-        f"{'drop' if stripped else 'collect'} this suite publicly, but the detector "
-        f"says {'drop' if ignored else 'collect'}"
-    )

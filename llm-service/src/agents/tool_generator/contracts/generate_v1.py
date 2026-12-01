@@ -1,11 +1,11 @@
-"""Wire contract for ``POST /v1/generate`` — shared by both editions.
+"""Wire contract for ``POST /v1/generate`` — shared by both handlers.
 
 Two services answer this route with the same request and response shape:
 
-* the **agentic** handler in ``..agents.integration`` (cloud only — research,
-  architect, build, QA), and
-* the **deterministic** handler in ``src.lifecycle.scaffold_routes`` (ships in
-  the community image — OpenAPI/Swagger document in, connector out, no LLM).
+* the **agentic** handler in ``..agents.integration`` (the tool-generator
+  service — research, architect, build, QA; needs an LLM key), and
+* the **deterministic** handler in ``src.lifecycle.scaffold_routes`` (the
+  connector-lifecycle image — OpenAPI/Swagger document in, connector out, no LLM).
 
 The models live here, in a package both images ship, so there is exactly ONE
 definition of the contract rather than a copy per handler. A hand-copied
@@ -14,8 +14,8 @@ silently, and the drift is invisible until a field the api-gateway forwards
 stops being read by one of the two handlers.
 
 Import closure is ``pydantic`` + ``typing`` only. Nothing here may import
-``..agents``, ``..config`` or ``..utils`` — the community image does not ship
-them, and an import added later would break the lifecycle service at boot.
+``..agents``, ``..config`` or ``..utils`` — the connector-lifecycle image does
+not ship them, and an import added later would break the lifecycle service at boot.
 """
 
 from typing import Any, Dict, List, Optional

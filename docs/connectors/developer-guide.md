@@ -22,7 +22,7 @@ its container:
 
 | Step | Endpoint | Self-hosted? |
 |---|---|:--:|
-| 1. Generate the connector source | `POST http://tool-generator:5010/v1/generate` | ❌ |
+| 1. Generate the connector source | `POST http://tool-generator:5010/v1/generate` | ✅ Docker Compose · ⚠️ Helm: spec upload only, not kept |
 | 2. Build and start its container | `POST http://connector-deployer:5011/v1/deploy` | ✅ |
 
 Neither port is published to the host — both services are internal to the compose
@@ -30,18 +30,18 @@ network, and both require the shared internal-service secret (`X-Internal-Secret
 Call them from inside the network, or drive the same path from the UI's
 "add a connector" flow, which is what it does.
 
-> **Step 1 is not available in a self-hosted stack.** The connector *generation* package
-> is stripped from the published images (`llm-service/oss-strip-list.txt`), and the
-> container named `tool-generator` runs `python -m src.lifecycle.main` instead — which
-> serves `/health`, `/version` and `/v1/deploy`, but **not** `/v1/generate`. Step 2 is
-> deliberately kept, because the Go data plane calls it on every self-heal and
-> just-in-time connector build.
+> **Self-hosted, step 1 runs on a Docker Compose install** (v0.3.0 and later). An uploaded
+> OpenAPI or Swagger document needs no model; generating from an API's docs URL, its name
+> or a GraphQL schema runs on **your own LLM key** and answers 503 `llm_not_configured`
+> without one. The **Kubernetes (Helm)** chart runs the smaller `connector-lifecycle` image
+> instead: it takes an uploaded spec only, and keeps nothing, because each pod reads its own
+> copy of the connector catalog. Step 2 runs everywhere, because the Go data plane calls it
+> on every self-heal and just-in-time connector build.
 >
-> Self-hosted, add a connector by writing it by hand against the interface documented
-> below, then deploying it with step 2. The rest of this guide applies unchanged — it
-> describes the contract a connector must satisfy, however it was produced. Full
-> boundary:
-> [what you get when you self-host](../deployment/self-host-feature-boundary.md#connector-generation-what-exactly-is-missing).
+> On Kubernetes, write the connector by hand against the interface documented below. The
+> rest of this guide applies unchanged — it describes the contract a connector must
+> satisfy, however it was produced. Full boundary:
+> [what you get when you self-host](../deployment/self-host-feature-boundary.md#connector-generation-on-a-self-hosted-stack).
 
 **Categories.** The vocabulary is fixed by `CATEGORY_CONTRACTS` in
 `llm-service/src/agents/tool_generator/contracts/registry.py`; the value you pick lands

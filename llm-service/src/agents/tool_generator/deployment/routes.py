@@ -1,17 +1,17 @@
 """
-Connector lifecycle routes — moat-free.
+Connector lifecycle routes — no generation agent imports.
 
 Serves POST /v1/deploy: (re)start or JIT-build an EXISTING connector container.
 This is the ONLY connector-lifecycle endpoint the Go data plane calls
 (backend-orchestrator server_manager.go -> TOOL_GENERATOR_URL/v1/deploy) for
 self-heal / pinned-version JIT builds.
 
-Relocated here (out of agents/integration.py) so the community / OSS image can
+Relocated here (out of agents/integration.py) so the connector-lifecycle image can
 serve connector deploy WITHOUT importing the connector-generation package or its
 curated config YAML. This module's import closure is stdlib + fastapi/pydantic +
-the moat-free deployment service + on-disk connector-path helpers — it must NEVER
-import .orchestrator, ..config, or any generation agent. The private (cloud)
-image re-mounts this router from register_agentic_routes() so its /v1/deploy
+the LLM-free deployment service + on-disk connector-path helpers — it must NEVER
+import .orchestrator, ..config, or any generation agent. The tool-generator
+service re-mounts this router from register_agentic_routes() so its /v1/deploy
 behaviour is byte-for-byte unchanged.
 """
 

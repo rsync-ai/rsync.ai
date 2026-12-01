@@ -22,7 +22,6 @@ from pathlib import Path
 
 import pytest
 
-from _cut_collection import removed_by_the_cut
 from src.egress.call_sites import CALL_SITES
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -165,10 +164,7 @@ def test_every_guarded_call_names_a_census_component_and_every_component_is_call
     )
     unknown = sorted(set(called) - set(CALL_SITES))
     assert not unknown, f"components with no census entry (the guard refuses them): {unknown}"
-    # The public cut strips the tool generator's agents, and with them its one call.
-    uncalled = sorted(
-        c for c in set(CALL_SITES) - set(called) if not removed_by_the_cut(CALL_SITES[c].where.split(":")[0])
-    )
+    uncalled = sorted(set(CALL_SITES) - set(called))
     assert not uncalled, (
         f"census entries nothing calls: {uncalled}. Delete them, or the published "
         "egress doc describes a path that does not exist."

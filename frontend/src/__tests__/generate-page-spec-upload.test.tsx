@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 
-// The community image strips the discovery service, and the generate page
-// used to offer only the discovery wizard -- so a self-hoster had no way to
-// generate a connector at all. The page now probes the service and, on a 404
+// The spec-only lifecycle service (the Helm chart's) serves no discovery, and
+// the generate page used to offer only the discovery wizard -- so such an
+// install had no way to generate a connector at all. The page now probes the service and, on a 404
 // only, offers SpecUploadFlow: an OpenAPI document sent inline to the same
 // generate endpoint.
 

@@ -10,6 +10,8 @@
  *
  * This table is the ONE place that knows which routes are id-scoped. Adding a
  * workspace-scoped detail route = adding a row here; nothing else changes.
+ * scoped-routes.test.ts walks app/(dashboard) and fails for any `[id]` route
+ * missing from it.
  *
  * Deliberately NOT covered:
  *   - list roots (/pipelines, /connections) — they re-scope by refetching
@@ -36,6 +38,14 @@ const SCOPED_SECTIONS: readonly ScopedSection[] = [
   // A pipeline run still opens at /executions/{id}; the list it belongs to is Runs.
   { prefix: "/executions", listRoot: "/runs", label: "runs" },
   { prefix: "/connections", listRoot: "/connections", label: "connections" },
+  { prefix: "/models", listRoot: "/models", label: "models" },
+  { prefix: "/charts", listRoot: "/charts", label: "charts" },
+  { prefix: "/dashboards", listRoot: "/dashboards", label: "dashboards" },
+  { prefix: "/workflows", listRoot: "/workflows", label: "workflows" },
+  // No list of their own: a plan is reviewed on its way to becoming a pipeline,
+  // and a proposal on its way to becoming a dashboard.
+  { prefix: "/pipeline-plans", listRoot: "/pipelines", label: "pipelines" },
+  { prefix: "/dashboard-proposals", listRoot: "/dashboards", label: "dashboards" },
 ]
 
 /**

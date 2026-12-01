@@ -108,6 +108,7 @@ spec:
                 secretKeyRef:
                   name: {{ include "rsync-ai.secretName" . }}
                   key: POSTGRES_PASSWORD
+            {{- include "rsync-ai.dbPoolEnv" (dict "pool" .Values.temporalAdapter.dbPool "prefix" "POSTGRES") | nindent 12 }}
             - name: REDIS_ADDRESS
               value: {{ include "rsync-ai.redis.address" . | quote }}
             - name: REDIS_PASSWORD

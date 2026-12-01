@@ -168,18 +168,33 @@ spec:
             - name: controller
               containerPort: 29093
           {{/*
-            Probe the API, not the port. A KRaft broker binds 9092 before it has
-            joined the quorum, so a tcpSocket check reports ready while every
-            metadata request still fails — and the dependent services would then
-            start, fail, and CrashLoopBackOff through their own backoff.
+            Probe the API once, then the port. A KRaft broker binds 9092 before
+            it has joined the quorum, so a bare tcpSocket check reports ready
+            while every metadata request still fails — and the dependent
+            services would then start, fail, and CrashLoopBackOff through their
+            own backoff. So the startupProbe asks the API, and nothing else runs
+            until it has answered once.
+
+            It runs only until then because each run starts a JVM: ~4s of CPU
+            every 10s, measured at ~0.4 core on an idle GKE install — more than
+            the broker itself (~58m). Once the broker has joined, it is the only
+            voter of its own single-node quorum, so the port staying open is the
+            readiness signal; a broker that dies closes it and liveness restarts
+            the pod, which runs the startupProbe again.
           */}}
-          readinessProbe:
+          startupProbe:
             exec:
               command: ["sh", "-c", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
             initialDelaySeconds: 20
             periodSeconds: 10
             timeoutSeconds: 10
-            failureThreshold: 12
+            # 20s + 30 x 10s: the same five-odd minutes the old readiness probe allowed.
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket:
+              port: kafka
+            periodSeconds: 10
+            failureThreshold: 3
           livenessProbe:
             tcpSocket:
               port: kafka
