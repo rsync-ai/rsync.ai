@@ -10,9 +10,14 @@ file is arranged to prevent: a planner on a different model from the explorer
 produces plans the rest of the stack cannot execute, and nothing errors.
 
 tool-generator's entrypoint is src.lifecycle.main, NOT
-src.agents.tool_generator.service: the latter is the connector-GENERATION
-service, which is not in any published image (llm-service/oss-strip-list.txt).
-Its module would be missing and the pod would CrashLoopBackOff on import.
+src.agents.tool_generator.service. The AI connector generator ships in
+llm-service-oss since v0.3.0, but it saves each connector into a catalog every
+service shares and builds it through the connector-deployer. This chart has
+neither: each pod reads its own catalog copy (RSYNC_CONNECTOR_CATALOG_SHARED is
+"false" below), and the deployer needs /var/run/docker.sock. So the chart runs
+the spec-only lifecycle, and docs/deployment/self-host-feature-boundary.md says
+so; llm-service/tests/test_selfhost_doc_boundary_holds.py fails if this
+entrypoint changes and the docs do not.
 
 The tier is still optional (generation.enabled), but it now defaults on — see
 the note in values.yaml: /chat is the only pipeline-creation path in the UI.

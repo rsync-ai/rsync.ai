@@ -28,21 +28,7 @@ func (w *ConnectionValidatorWorker) startRedisPoller() {
 	logger := log.WithField("component", "redis_poller").WithField("worker", "connection_validator")
 	logger.Info("🔄 Starting Redis poller for connection validation requests (V2 workflows)")
 
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-w.ctx.Done():
-			logger.Info("Redis poller stopped")
-			return
-
-		case <-ticker.C:
-			if err := w.pollAndProcessRequests(); err != nil {
-				logger.WithError(err).Debug("Poll error")
-			}
-		}
-	}
+	pollCorrelationRequests(w.ctx, w.correlationClient, "connection_validator", logger, w.pollAndProcessRequests)
 }
 
 func (w *ConnectionValidatorWorker) pollAndProcessRequests() error {

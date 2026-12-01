@@ -13,7 +13,24 @@
 # same variable name is the Kubernetes installer's (install-k8s.sh).
 #
 # ── Sizing ───────────────────────────────────────────────────────────────────
-# Targets a 4 vCPU / 16 GiB host. Every service carries an explicit `mem_limit`,
+# Three server sizes, picked by install.sh from the host's CPUs and memory and
+# written to .env as RSYNC_SIZE plus the values below; set RSYNC_SIZE in .env
+# (small | medium | large | auto) and re-run install.sh to change it, or
+# RSYNC_SIZE=custom to keep values you edit by hand. The table lives in
+# install.sh (size_values) and is the same in install-k8s.sh.
+#
+#   small   ≤ 2 vCPU or < 12 GiB    orchestrator 1g (2 table loads at once),
+#                                   smaller Postgres pools; heaps as medium
+#   medium  everything between       the values written below (defaults)
+#   large   ≥ 8 vCPU and ≥ 30 GiB   orchestrator 4g, Postgres 2g / 200 conns,
+#                                   bigger Kafka, Connect and Redis; NOT yet
+#                                   measured on such a host
+#
+# Each sized value is `${RSYNC_…:-<medium>}`, so a bare `docker compose up`
+# with no .env runs medium. The pool caps reuse the existing
+# APIGW_/ORCHESTRATOR_/ADAPTER_/SINK_DB_MAX_*_CONNS variables.
+#
+# Medium targets a 4 vCPU / 16 GiB host. Every service carries an explicit `mem_limit`,
 # which is doing two jobs: it stops one runaway container from taking the host
 # down via the OOM killer (which picks the largest RSS on the box — Kafka or
 # Postgres — not the container at fault), and it is what makes the orchestrator's
@@ -172,13 +189,19 @@ services:
     restart: unless-stopped
     # Metadata DB only — pipeline rows never land here. Default shared_buffers
     # is 128 MiB; 1 GiB leaves room for work_mem across the connection pool.
-    mem_limit: 1g
+    # The three RSYNC_POSTGRES_* values come from the server size (see Sizing at
+    # the top); the defaults are the medium size and Postgres's own defaults.
+    mem_limit: ${RSYNC_POSTGRES_MEM_LIMIT:-1g}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-rsync}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       POSTGRES_DB: ${POSTGRES_DB:-pipeline_db}
     command:
       - postgres
+      - -c
+      - max_connections=${RSYNC_POSTGRES_MAX_CONNECTIONS:-120}
+      - -c
+      - shared_buffers=${RSYNC_POSTGRES_SHARED_BUFFERS:-128MB}
       - -c
       - wal_level=logical
       - -c
@@ -261,7 +284,9 @@ services:
         max-size: ${RSYNC_LOG_MAX_SIZE:-10m}
         max-file: "${RSYNC_LOG_MAX_FILE:-3}"
     restart: unless-stopped
-    mem_limit: 768m
+    # Both sizes come from the server size (see Sizing at the top); maxmemory
+    # stays under mem_limit so Redis evicts before the OOM killer acts.
+    mem_limit: ${RSYNC_REDIS_MEM_LIMIT:-768m}
     environment:
       # Consumed by the command + healthcheck below; keeps the secret off ARGV.
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
@@ -275,7 +300,7 @@ services:
         umask 077
         : > /tmp/redis.conf
         printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf
-        exec redis-server /tmp/redis.conf --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+        exec redis-server /tmp/redis.conf --appendonly yes --maxmemory ${RSYNC_REDIS_MAXMEMORY:-512mb} --maxmemory-policy allkeys-lru
     volumes:
       - redis_data:/data
     healthcheck:
@@ -303,8 +328,9 @@ services:
     # already over what 1g would leave once heap is fully used, before any load. The
     # cap here now matches docker-compose.prod.yml rather than sitting 512 MiB under
     # it for an identical JVM; self-host is the deployment most likely to meet a
-    # large first sync with no operator watching.
-    mem_limit: 1536m
+    # large first sync with no operator watching. The large server size raises
+    # the cap and the heap together (see Sizing at the top).
+    mem_limit: ${RSYNC_KAFKA_MEM_LIMIT:-1536m}
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
@@ -345,7 +371,7 @@ services:
       KAFKA_LOG_RETENTION_HOURS: 168
       KAFKA_LOG_CLEANUP_POLICY: delete
       CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
-      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m -XX:+ExitOnOutOfMemoryError"
+      KAFKA_HEAP_OPTS: "-Xms${RSYNC_KAFKA_HEAP_MIN:-256m} -Xmx${RSYNC_KAFKA_HEAP_MAX:-512m} -XX:+ExitOnOutOfMemoryError"
       # Kafka's two internal topics default to 50 partitions EACH. On a single
       # broker that is 100 partition directories, 100 index/timeindex file pairs
       # and 100 sets of in-memory metadata, bought for a stack whose real traffic
@@ -359,8 +385,21 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_NUM_PARTITIONS: 8
     volumes:
       - kafka_data:/var/lib/kafka/data
+    # The JVM check (kafka-topics.sh) costs ~4s of CPU a run, ~0.4 core at a 10s
+    # interval -- more than the idle broker. So it runs only until it passes once
+    # per container start; after that the open port is the signal. (KRaft binds
+    # 9092 before it joins the quorum, which is why a bare port check cannot be
+    # the FIRST one.) The marker is keyed to this boot and PID 1's start time: a
+    # restarted container keeps /tmp but gets a new key, so it re-proves the API.
+    # A closed port falls through to the JVM check too.
     healthcheck:
-      test: /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1
+      test:
+        - CMD-SHELL
+        - >-
+          k="$$(cat /proc/sys/kernel/random/boot_id)-$$(cut -d' ' -f22 /proc/1/stat)";
+          [ "$$(cat /tmp/rsync-kafka-api-ok 2>/dev/null)" = "$$k" ] && nc -z -w 2 localhost 9092 && exit 0;
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1 &&
+          echo "$$k" > /tmp/rsync-kafka-api-ok
       interval: 10s
       timeout: 5s
       retries: 10
@@ -826,6 +865,15 @@ services:
       # a derivation. Turning on host verification means setting BOTH:
       # POSTGRES_TLS_VERIFY_HOST=true and POSTGRES_TLS_SKIP_HOST_VERIFY=false.
       SQL_TLS_DISABLE_HOST_VERIFICATION: ${POSTGRES_TLS_SKIP_HOST_VERIFY:-true}
+      # Connection pool caps, same as docker-compose.prod.yml. auto-setup runs
+      # four roles in one process, each with its own pool per datastore; its
+      # defaults (20 and 10) allow 120 connections on their own, more than the
+      # 100 this Postgres accepts. Worst case here: 4x6 + 4x4 = 40 (the large
+      # server size doubles both, to 80 of its 200).
+      SQL_MAX_CONNS: "${TEMPORAL_SQL_MAX_CONNS:-6}"
+      SQL_MAX_IDLE_CONNS: "${TEMPORAL_SQL_MAX_IDLE_CONNS:-2}"
+      SQL_VIS_MAX_CONNS: "${TEMPORAL_SQL_VIS_MAX_CONNS:-4}"
+      SQL_VIS_MAX_IDLE_CONNS: "${TEMPORAL_SQL_VIS_MAX_IDLE_CONNS:-2}"
       # config/dynamicconfig/docker.yaml -- NOT development-sql.yaml. Both
       # docker-compose.yml and the Helm chart name development-sql.yaml, but both
       # also mount it (deploy/temporal, and a ConfigMap). This file cannot:
@@ -848,12 +896,12 @@ services:
 
   # ─── APPLICATION SERVICES ────────────────────────────────────────────────────
 
-  # The COMMUNITY image, not the private ./llm-service/Dockerfile one. Built from
-  # Dockerfile.community: an allowlist COPY cut against llm-service/oss-strip-list.txt,
-  # so the connector-generation moat (tool_generator/config + the agents that read it)
-  # is absent from every layer. It carries the /chat gateway — the only
-  # pipeline-creation path in the product — plus the Data Explorer, suggestions and
-  # the PII scanner. See .github/workflows/docker-publish.yml.
+  # The published image (llm-service-oss, built from Dockerfile.community), not the
+  # ./llm-service/Dockerfile one, which adds the docker CLI and is never published.
+  # It carries the /chat gateway — the only pipeline-creation path in the product —
+  # plus the Data Explorer, suggestions, the PII scanner and, since v0.3.0, the AI
+  # connector generator that tool-generator below runs from this same image. See
+  # .github/workflows/docker-publish.yml.
   llm-service:
     image: ${RSYNC_IMAGE_REGISTRY:-ghcr.io/rsync-ai}/llm-service-oss:${RSYNC_VERSION:-latest}
     container_name: rsync-ai-llm-service
@@ -1072,15 +1120,20 @@ services:
       # RW docker socket for build/run of JIT connector containers.
       - /var/run/docker.sock:/var/run/docker.sock
 
-  # Connector LIFECYCLE, not connector generation. This image (Dockerfile.oss)
-  # serves GET /health + POST /v1/deploy and nothing else — it carries none of the
-  # LLM/NLP dependency tree and no generation code, which is why it is publishable.
-  # /v1/deploy is the one endpoint the Go data plane calls
+  # The AI connector generator (v0.3.0+): describe an API, or give its docs URL or
+  # an OpenAPI/GraphQL spec, and it writes, tests and builds a new MCP connector.
+  # A spec upload is converted deterministically and needs no LLM; reading docs
+  # needs one, and it runs on the operator's OWN key from the provider settings
+  # below (OpenAI-compatible, Azure, Groq or a local Ollama) -- without one that
+  # route answers 503 llm_not_configured. Every model call goes through the
+  # llm-service egress guard in-process, so prompts carry API docs and names,
+  # never row data.
+  # It also serves POST /v1/deploy, which the Go data plane calls
   # (backend-orchestrator server_manager.go -> TOOL_GENERATOR_URL) for connector
   # self-heal and pinned-version JIT builds, so the service name stays
-  # `tool-generator` — every peer resolves it by that hostname.
+  # `tool-generator` -- every peer resolves it by that hostname.
   tool-generator:
-    image: ${RSYNC_IMAGE_REGISTRY:-ghcr.io/rsync-ai}/connector-lifecycle:${RSYNC_VERSION:-latest}
+    image: ${RSYNC_IMAGE_REGISTRY:-ghcr.io/rsync-ai}/llm-service-oss:${RSYNC_VERSION:-latest}
     container_name: rsync-ai-tool-generator
     logging:
       driver: json-file
@@ -1089,14 +1142,22 @@ services:
         max-file: "${RSYNC_LOG_MAX_FILE:-3}"
     restart: unless-stopped
     mem_limit: 1g
-    # No llm-service edge: the lifecycle image never calls the gateway. It waits for
-    # the connector volume to be seeded so /v1/deploy can resolve connectors on disk,
-    # and for the deployer it delegates every build/run to.
+    # No llm-service edge: the generator calls its model directly (through the
+    # in-process egress guard), never the gateway. It waits for the connector
+    # volume to be seeded so it can resolve connectors on disk, for the deployer
+    # it delegates every build/run to, and for Redis (doc caches, rate limits and
+    # discovery sessions).
     depends_on:
       connector-seed:
         condition: service_completed_successfully
       connector-deployer:
         condition: service_started
+      redis:
+        condition: service_healthy
+    # Same reason as llm-service: OLLAMA_URL below defaults to a name Linux
+    # Docker does not resolve on its own.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       PORT: 5010
       TOOLS_DIR: /app/shared/mcp-connectors
@@ -1107,6 +1168,34 @@ services:
       RSYNC_MANAGED_CONNECTORS: ${RSYNC_MANAGED_CONNECTORS:-true}
       DOCKER_NETWORK: rsync-ai-mcp
       RSYNC_EDITION: community
+      # The operator's own LLM, the same settings the planner reads above: a
+      # variable not listed here never reaches the generator.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_API_KEY_SOURCE: ${OPENAI_API_KEY_SOURCE:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      AZURE_OPENAI_API_VERSION: ${AZURE_OPENAI_API_VERSION:-}
+      AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_REASONING_TOKEN_HEADROOM: ${LLM_REASONING_TOKEN_HEADROOM:-}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      # Doc caches, rate limits and discovery sessions. The bundled Redis needs
+      # its password; a reader that built a password-less URL ran uncached.
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_DB: 0
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      # Context7 (context7-mcp, `docker compose --profile generate up -d`) adds
+      # library docs to research and is optional: without it the generator still
+      # reads the docs URL you give it (researcher.py), and otherwise works from
+      # the model's own knowledge of the API.
+      # No collector in this bundle -- see the llm-service block above.
+      OTEL_ENABLED: "false"
       LOG_FORMAT: json
       LOG_LEVEL: info
       ENVIRONMENT: production
@@ -1115,8 +1204,8 @@ services:
       # SEC-H-02: managed-mode JIT build/run is delegated to the connector-deployer
       # over this internal RPC; tool-generator no longer touches the docker socket.
       DEPLOYER_URL: http://connector-deployer:5011
-    command: ["python", "-m", "src.lifecycle.main"]
-    # SEC-H-02: runs the image's default unprivileged appuser — no root, no
+    command: ["python", "-m", "src.agents.tool_generator.service"]
+    # SEC-H-02: runs the image's default unprivileged appuser -- no root, no
     # docker.sock. The connector-deployer is the sole trusted socket holder.
     networks:
       - default
@@ -1211,7 +1300,9 @@ services:
     restart: unless-stopped
     # Repeated from docker-compose.yml, which says why: this file is standalone.
     stop_grace_period: 45s
-    mem_limit: 2g
+    # The server size sets this (1g small, 2g medium, 4g large; Sizing at the
+    # top): concurrent table loads are budgeted against it, ~384 MiB each.
+    mem_limit: ${RSYNC_ORCHESTRATOR_MEM_LIMIT:-2g}
     depends_on:
       postgres:
         condition: service_healthy
@@ -1239,6 +1330,10 @@ services:
       # plaintext without complaining, so a BYO database would look connected
       # while shipping credentials in the clear.
       DB_SSLMODE: ${POSTGRES_SSLMODE:-disable}
+      # Pool caps on the shared Postgres (the binary's default is 25 open);
+      # same names and values as docker-compose.prod.yml.
+      DB_MAX_OPEN_CONNS: ${ORCHESTRATOR_DB_MAX_OPEN_CONNS:-10}
+      DB_MAX_IDLE_CONNS: ${ORCHESTRATOR_DB_MAX_IDLE_CONNS:-4}
       KAFKA_BROKERS: "${KAFKA_BROKERS:-kafka:29092}"
       # Durability for every topic the orchestrator creates at runtime. Read by
       # internal/kafka/replication.go (EnvReplicationFactor / EnvMinInsyncReplicas).
@@ -1380,6 +1475,9 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-pipeline_db}
       # internal/db/db.go:23 reads POSTGRES_SSLMODE (default "disable").
       POSTGRES_SSLMODE: ${POSTGRES_SSLMODE:-disable}
+      # Pool caps (default 25 open); same as docker-compose.prod.yml.
+      POSTGRES_MAX_OPEN_CONNS: ${ADAPTER_DB_MAX_OPEN_CONNS:-6}
+      POSTGRES_MAX_IDLE_CONNS: ${ADAPTER_DB_MAX_IDLE_CONNS:-3}
       REDIS_ADDRESS: redis:6379
       # The `redis` service above always starts with `requirepass` (REDIS_PASSWORD
       # is `:?`-required at line 209), so this client must authenticate or it does
@@ -1463,6 +1561,9 @@ services:
       # top of this file; every key defaults to empty and empty means unset.
       <<: *kafka-security
       DATABASE_URL: postgres://${POSTGRES_USER:-rsync}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-pipeline_db}?sslmode=${POSTGRES_SSLMODE:-disable}
+      # Pool caps (default 25 open); same as docker-compose.prod.yml.
+      DB_MAX_OPEN_CONNS: ${APIGW_DB_MAX_OPEN_CONNS:-10}
+      DB_MAX_IDLE_CONNS: ${APIGW_DB_MAX_IDLE_CONNS:-4}
       KAFKA_BROKERS: "${KAFKA_BROKERS:-kafka:29092}"
       # Namespace for every Kafka topic this product creates, so an operator can
       # tell them apart from other applications' topics on a shared (BYO-Kafka)
@@ -1778,8 +1879,9 @@ services:
     #   Memory cgroup out of memory: Killed process (java) anon-rss:1042068kB
     # 1536m left only 768 MiB of non-heap headroom; 2048m leaves 1280 MiB, which
     # is what prod now runs. This file is the one-command self-host path, so it is
-    # where a first CDC snapshot of a large collection actually lands.
-    mem_limit: 2048m
+    # where a first CDC snapshot of a large collection actually lands. The large
+    # server size raises both, keeping the non-heap room at least this wide.
+    mem_limit: ${RSYNC_CONNECT_MEM_LIMIT:-2048m}
     depends_on:
       kafka:
         condition: service_healthy
@@ -1798,6 +1900,10 @@ services:
       CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: "${KAFKA_REPLICATION_FACTOR:-1}"
       CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: "${KAFKA_REPLICATION_FACTOR:-1}"
       CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: "${KAFKA_REPLICATION_FACTOR:-1}"
+      # Connect's defaults are 25 and 5 partitions; one worker never uses them.
+      # Read only when Connect creates the topics (docker-compose.yml says more).
+      CONNECT_OFFSET_STORAGE_PARTITIONS: "5"
+      CONNECT_STATUS_STORAGE_PARTITIONS: "1"
       KEY_CONVERTER: "org.apache.kafka.connect.json.JsonConverter"
       VALUE_CONVERTER: "org.apache.kafka.connect.json.JsonConverter"
       OFFSET_FLUSH_INTERVAL_MS: 10000
@@ -1819,7 +1925,7 @@ services:
       CONNECT_CONFIG_PROVIDERS: "file"
       CONNECT_CONFIG_PROVIDERS_FILE_CLASS: "org.apache.kafka.common.config.provider.FileConfigProvider"
       CONNECT_CONFIG_PROVIDERS_FILE_PARAM_ALLOWED_PATHS: "/connect-secrets"
-      KAFKA_HEAP_OPTS: "-Xms256M -Xmx768M -XX:+ExitOnOutOfMemoryError"
+      KAFKA_HEAP_OPTS: "-Xms${RSYNC_CONNECT_HEAP_MIN:-256M} -Xmx${RSYNC_CONNECT_HEAP_MAX:-768M} -XX:+ExitOnOutOfMemoryError"
 
       # ── BYO-Kafka security ───────────────────────────────────────────────
       # The base image's entrypoint turns every ^CONNECT_ variable into one
@@ -1995,6 +2101,10 @@ services:
       # Postgres (see the two archived write-ups), and it is the one URL part no
       # other env var could override. Same form as api-gateway's DATABASE_URL above.
       POSTGRES_URL: postgres://${POSTGRES_USER:-rsync}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-pipeline_db}?sslmode=${POSTGRES_SSLMODE:-disable}
+      # Ledger pool caps PER sink worker (one worker per running CDC sink);
+      # read by worker-src/.../ledger_pool.go.
+      DB_MAX_OPEN_CONNS: ${SINK_DB_MAX_OPEN_CONNS:-10}
+      DB_MAX_IDLE_CONNS: ${SINK_DB_MAX_IDLE_CONNS:-5}
       # BYO-Kafka. The Go sink worker reads exactly these names
       # (kafka-mcp-sink/worker-src/.../kafka_security.go initKafkaSecurity) and
       # is fatal on an INVALID profile -- but silent on an ABSENT one, where it

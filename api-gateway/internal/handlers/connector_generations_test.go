@@ -372,9 +372,9 @@ func TestAskRsyncGeneratesOnlyFromAURLTheUserTyped(t *testing.T) {
 	}
 }
 
-// What the generator installed here can do is read from its /health: an
-// edition that generates from an uploaded spec only, or a catalog no other
-// service reads (Helm), is refused before a run is recorded.
+// What the generator installed here can do is read from its /health: one that
+// generates from an uploaded spec only (src.lifecycle.main), or a catalog no
+// other service reads (Helm), is refused before a run is recorded.
 func TestGenerationAsksTheGeneratorWhatItCanDo(t *testing.T) {
 	cases := []struct {
 		name   string

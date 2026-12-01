@@ -1,6 +1,7 @@
 package agentgw
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -49,7 +50,7 @@ func inProcess(t *testing.T, actor services.Actor) (*Server, *gin.Context, *[]au
 
 func TestToolSpecsListEveryToolWithAPortableSchema(t *testing.T) {
 	s, _, _ := inProcess(t, assistantActor)
-	specs := s.ToolSpecs()
+	specs := s.ToolSpecs(context.Background())
 	if len(specs) != len(s.Tools()) || len(specs) == 0 {
 		t.Fatalf("ToolSpecs() = %d specs, Tools() = %d", len(specs), len(s.Tools()))
 	}

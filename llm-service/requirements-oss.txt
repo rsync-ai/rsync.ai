@@ -1,9 +1,9 @@
 # OSS connector-lifecycle image dependencies.
 #
-# Deliberately minimal: the community image serves /health, /v1/deploy and the
+# Deliberately minimal: the connector-lifecycle image serves /health, /v1/deploy and the
 # deterministic /v1/generate. It carries NONE of the NLP / LLM libraries (spaCy,
 # presidio, openai, anthropic, ...) — smaller image, smaller attack surface, and no
-# path to the moat. Nothing here reaches a model or a paid API.
+# path to a model. Nothing here reaches a model or a paid API.
 #
 # The `docker` Python SDK IS required: deployment/docker_builder.py orchestrates every
 # JIT connector build/start through it (docker.from_env(); client.images.build/get;
@@ -28,7 +28,7 @@ docker>=7.2.0
 #   packaging schemas/versioning.py parses spec versions; schemas/__init__ imports it
 #   pyyaml    the scaffolder reads YAML OpenAPI documents, and most published specs are
 #             YAML. uvicorn[standard] already pulls it in transitively; declared here
-#             because the community image now DEPENDS on it, and an undeclared
+#             because the connector-lifecycle image DEPENDS on it, and an undeclared
 #             dependency disappears the day that extra drops it.
 #
 # All three are reached LAZILY — the render imports happen inside the request handler,

@@ -1,0 +1,1235 @@
+# Vendor APIs registry — Tier 1 (curated, authoritative)
+#
+# Each vendor has one or more API variants. Variants differ by protocol,
+# endpoint, or scope (e.g., Shopify Admin vs Storefront).
+#
+# Schema:
+#   <vendor_id>:                       # snake_case key
+#     display_name: <str>
+#     category: <str>                  # api_saas | crm | ecommerce | ...
+#     apis:
+#       - id: <str>                    # snake_or_kebab; unique within vendor
+#         name: <str>                  # human-readable
+#         protocol: rest | graphql | openapi
+#         endpoint_template: <str>     # may contain {placeholders}
+#         docs_url: <str>
+#         auth_preset: <str>           # key into auth_rules.yaml
+#         recommended: <bool>          # true → preselected in UI
+#         reason: <str>                # shown when "recommended" is true
+#         runtime_config_fields:       # ConfigFields the connector declares
+#           - name: <str>
+#             secret: <bool>
+#             required: <bool>
+#             description: <str>
+#             validation_regex: <str>
+#             default: <any>
+#
+# VERSION: 1.0.0
+
+shopify:
+  display_name: Shopify
+  category: ecommerce
+  apis:
+    - id: admin-graphql
+      name: "Admin GraphQL"
+      protocol: graphql
+      endpoint_template: "https://{shop}.myshopify.com/admin/api/{version}/graphql.json"
+      docs_url: "https://shopify.dev/docs/api/admin-graphql"
+      auth_preset: shopify
+      recommended: true
+      reason: "Modern API; Admin REST is being deprecated in favor of GraphQL"
+      # OAuth provider id used by api-gateway's OAuth handler. The connection
+      # modal renders the OAuth Connect button when the chosen method is oauth2.
+      oauth_provider: shopify
+      # Auth methods the generated connector accepts at *runtime*. User picks
+      # at connection time via config.auth_method. Order = display priority.
+      supported_auth_methods:
+        - method: custom_header
+          header_name: X-Shopify-Access-Token
+          header_prefix: ""
+          config_keys: [access_token, token]
+          description: "Shopify Admin API access token (private app or custom app token)"
+        - method: oauth2
+          # Shopify's OAuth flow returns an access token that is still
+          # delivered via the X-Shopify-Access-Token header — not Bearer.
+          header_name: X-Shopify-Access-Token
+          header_prefix: ""
+          # IMPORTANT: only `access_token` — NOT `oauth_token_id`. The UI sends
+          # oauth_token_id, but api-gateway's enrichConfigWithOAuthToken expands
+          # it into a decrypted access_token before the connector runs. Listing
+          # oauth_token_id (especially first) makes the credential resolver send
+          # the literal handle ("oauth-…") as the token → Shopify 401.
+          config_keys: [access_token]
+          description: "OAuth 2.0 — for public/custom Shopify Apps installed on a shop"
+      runtime_config_fields:
+        - name: shop
+          required: true
+          description: "Your Shopify store subdomain (e.g. 'acme' for acme.myshopify.com)"
+          validation_regex: "^[a-z0-9][a-z0-9-]*[a-z0-9]$"
+        - name: access_token
+          required: true
+          secret: true
+          description: "Shopify Admin API access token"
+        - name: version
+          required: false
+          default: "2024-10"
+          description: "Shopify API version"
+      # Pre-defined GraphQL operations with correct, production-ready queries.
+      # Used by the session fast-path so generated connectors work immediately
+      # without live introspection (avoids bare `query X { x }` stubs that
+      # Shopify rejects with "Field must have selections").
+      graphql_operations:
+        - name: shop
+          operation_name: shop
+          operation_type: query
+          description: "Retrieve shop information and settings"
+          return_type: Shop
+          query_template: |
+            query ShopInfo {
+              shop {
+                id
+                name
+                email
+                myshopifyDomain
+                primaryDomain { url host }
+                plan { displayName partnerDevelopment shopifyPlus }
+                currencyCode
+                timezoneAbbreviation
+                ianaTimezone
+                contactEmail
+                createdAt
+                updatedAt
+              }
+            }
+        - name: products
+          operation_name: products
+          operation_type: query
+          description: "List products with Relay connection pagination"
+          return_type: ProductConnection
+          query_template: |
+            query GetProducts($first: Int, $after: String, $query: String) {
+              products(first: $first, after: $after, query: $query) {
+                edges {
+                  node {
+                    id
+                    title
+                    handle
+                    vendor
+                    productType
+                    status
+                    descriptionHtml
+                    createdAt
+                    updatedAt
+                    publishedAt
+                    tags
+                    totalInventory
+                    variants(first: 5) {
+                      edges {
+                        node {
+                          id
+                          title
+                          sku
+                          price
+                          inventoryQuantity
+                        }
+                      }
+                    }
+                  }
+                  cursor
+                }
+                pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
+              }
+            }
+        - name: orders
+          operation_name: orders
+          operation_type: query
+          description: "List orders with Relay connection pagination"
+          return_type: OrderConnection
+          # PII fields (Order.email, Order.phone, Order.customer.*,
+          # Order.shippingAddress.*) require a protected-customer-data approval
+          # that dev/Basic stores don't have, returning
+          # "This app is not approved to access the Customer object". Keep the
+          # default query PII-free so previews and bulk exports succeed on every
+          # plan; downstream pipelines can still join Customer data via a
+          # separately-approved app.
+          query_template: |
+            query GetOrders($first: Int, $after: String, $query: String) {
+              orders(first: $first, after: $after, query: $query) {
+                edges {
+                  node {
+                    id
+                    name
+                    createdAt
+                    updatedAt
+                    processedAt
+                    cancelledAt
+                    displayFinancialStatus
+                    displayFulfillmentStatus
+                    totalPriceSet { shopMoney { amount currencyCode } }
+                    subtotalPriceSet { shopMoney { amount currencyCode } }
+                    totalTaxSet { shopMoney { amount currencyCode } }
+                    lineItems(first: 10) {
+                      edges {
+                        node {
+                          id
+                          title
+                          quantity
+                          originalUnitPriceSet { shopMoney { amount currencyCode } }
+                        }
+                      }
+                    }
+                  }
+                  cursor
+                }
+                pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
+              }
+            }
+        - name: customers
+          operation_name: customers
+          operation_type: query
+          description: "List customers with Relay connection pagination"
+          return_type: CustomerConnection
+          # Customer name/email/phone/address fields are protected customer data
+          # and unavailable on Basic plans without app approval. Keep only
+          # non-PII signals (id, timestamps, lifetime metrics, tags) so previews
+          # work everywhere; apps with approval can extend the field set.
+          query_template: |
+            query GetCustomers($first: Int, $after: String, $query: String) {
+              customers(first: $first, after: $after, query: $query) {
+                edges {
+                  node {
+                    id
+                    createdAt
+                    updatedAt
+                    verifiedEmail
+                    numberOfOrders
+                    amountSpent { amount currencyCode }
+                    tags
+                  }
+                  cursor
+                }
+                pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
+              }
+            }
+        - name: collections
+          operation_name: collections
+          operation_type: query
+          description: "List collections with Relay connection pagination"
+          return_type: CollectionConnection
+          # Shopify Admin 2024-10 changed `productsCount` from a scalar Int to a
+          # `Count` object, so it now requires `{ count }` sub-selections.
+          # Without this, every collections query fails with
+          # "Field must have selections (field 'productsCount' returns Count
+          # but has no selections)".
+          query_template: |
+            query GetCollections($first: Int, $after: String) {
+              collections(first: $first, after: $after) {
+                edges {
+                  node {
+                    id
+                    title
+                    handle
+                    description
+                    updatedAt
+                    productsCount { count }
+                    ruleSet { appliedDisjunctively }
+                  }
+                  cursor
+                }
+                pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
+              }
+            }
+        - name: inventory_items
+          operation_name: inventoryItems
+          operation_type: query
+          description: "List inventory items with Relay connection pagination"
+          return_type: InventoryItemConnection
+          # Shopify Admin 2024-10 removed the scalar `available` field from
+          # `InventoryLevel`. The replacement is the parametric
+          # `quantities(names: [...])` returning {name, quantity} per
+          # requested type. Without this update, every inventory_items
+          # preview/export fails with `graphql errors: Field 'available'
+          # doesn't exist on type 'InventoryLevel'`.
+          query_template: |
+            query GetInventoryItems($first: Int, $after: String) {
+              inventoryItems(first: $first, after: $after) {
+                edges {
+                  node {
+                    id
+                    sku
+                    tracked
+                    createdAt
+                    updatedAt
+                    inventoryLevels(first: 5) {
+                      edges {
+                        node {
+                          id
+                          quantities(names: ["available"]) { name quantity }
+                          location { id name }
+                        }
+                      }
+                    }
+                  }
+                  cursor
+                }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+    - id: admin-rest
+      name: "Admin REST"
+      protocol: rest
+      endpoint_template: "https://{shop}.myshopify.com/admin/api/{version}"
+      docs_url: "https://shopify.dev/docs/api/admin-rest"
+      auth_preset: shopify
+      recommended: false
+      reason: "Legacy REST API; use Admin GraphQL for new integrations"
+      runtime_config_fields:
+        - name: shop
+          required: true
+          description: "Shop subdomain"
+          validation_regex: "^[a-z0-9][a-z0-9-]*[a-z0-9]$"
+        - name: access_token
+          required: true
+          secret: true
+          description: "Admin REST access token"
+        - name: version
+          required: false
+          default: "2024-10"
+    - id: storefront-graphql
+      name: "Storefront GraphQL"
+      protocol: graphql
+      endpoint_template: "https://{shop}.myshopify.com/api/{version}/graphql.json"
+      docs_url: "https://shopify.dev/docs/api/storefront"
+      auth_preset: shopify-storefront
+      recommended: false
+      reason: "Public-facing buyer API"
+      runtime_config_fields:
+        - name: shop
+          required: true
+          description: "Shop subdomain"
+        - name: storefront_access_token
+          required: true
+          secret: true
+
+github:
+  display_name: GitHub
+  category: developer_tools
+  apis:
+    - id: rest-v3
+      name: "REST API v3"
+      protocol: rest
+      endpoint_template: "https://api.github.com"
+      docs_url: "https://docs.github.com/en/rest"
+      auth_preset: github
+      recommended: false
+      runtime_config_fields:
+        - name: access_token
+          required: true
+          secret: true
+          description: "GitHub personal access token or app token"
+    - id: graphql-v4
+      name: "GraphQL API v4"
+      protocol: graphql
+      endpoint_template: "https://api.github.com/graphql"
+      docs_url: "https://docs.github.com/en/graphql"
+      auth_preset: github
+      recommended: true
+      reason: "More flexible querying; recommended for new integrations"
+      supported_auth_methods:
+        - method: bearer
+          header_name: Authorization
+          header_prefix: "Bearer "
+          config_keys: [access_token, token, pat]
+          description: "Personal access token (classic or fine-grained)"
+        - method: oauth2
+          header_name: Authorization
+          header_prefix: "Bearer "
+          config_keys: [oauth_token, access_token]
+          description: "Token obtained via GitHub OAuth flow"
+      runtime_config_fields:
+        - name: access_token
+          required: true
+          secret: true
+      # Pre-defined GraphQL operations. GitHub's root query fields are mostly
+      # accessed via `viewer` (authenticated user context) or require parameters
+      # (owner, name). Operations below are parameter-free or have optional args.
+      # The improved _normalize_to_rows handles the viewer → resource nesting.
+      graphql_operations:
+        - name: viewer
+          operation_name: viewer
+          operation_type: query
+          description: "Get the authenticated GitHub user"
+          return_type: User
+          query_template: |
+            query GetViewer {
+              viewer {
+                id
+                login
+                name
+                email
+                company
+                bio
+                location
+                createdAt
+                updatedAt
+              }
+            }
+        - name: repositories
+          operation_name: viewer
+          operation_type: query
+          description: "List repositories for the authenticated user"
+          return_type: RepositoryConnection
+          query_template: |
+            query GetRepositories($first: Int, $after: String) {
+              viewer {
+                repositories(first: $first, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+                  edges {
+                    node {
+                      id
+                      name
+                      nameWithOwner
+                      description
+                      url
+                      homepageUrl
+                      isPrivate
+                      isFork
+                      isArchived
+                      stargazerCount
+                      forkCount
+                      primaryLanguage { name }
+                      defaultBranchRef { name }
+                      createdAt
+                      updatedAt
+                      pushedAt
+                    }
+                    cursor
+                  }
+                  pageInfo { hasNextPage endCursor }
+                  totalCount
+                }
+              }
+            }
+        - name: issues
+          operation_name: viewer
+          operation_type: query
+          description: "Search open issues assigned to the authenticated user"
+          return_type: IssueConnection
+          query_template: |
+            query GetIssues($first: Int, $after: String) {
+              viewer {
+                issues(first: $first, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+                  edges {
+                    node {
+                      id
+                      number
+                      title
+                      body
+                      state
+                      url
+                      createdAt
+                      updatedAt
+                      closedAt
+                      author { login }
+                      repository { nameWithOwner }
+                      labels(first: 5) {
+                        nodes { name color }
+                      }
+                    }
+                    cursor
+                  }
+                  pageInfo { hasNextPage endCursor }
+                  totalCount
+                }
+              }
+            }
+        - name: pull_requests
+          operation_name: viewer
+          operation_type: query
+          description: "List pull requests authored by the authenticated user"
+          return_type: PullRequestConnection
+          query_template: |
+            query GetPullRequests($first: Int, $after: String) {
+              viewer {
+                pullRequests(first: $first, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+                  edges {
+                    node {
+                      id
+                      number
+                      title
+                      state
+                      url
+                      isDraft
+                      createdAt
+                      updatedAt
+                      mergedAt
+                      closedAt
+                      author { login }
+                      repository { nameWithOwner }
+                      baseRefName
+                      headRefName
+                      additions
+                      deletions
+                    }
+                    cursor
+                  }
+                  pageInfo { hasNextPage endCursor }
+                  totalCount
+                }
+              }
+            }
+
+linear:
+  display_name: Linear
+  category: project_management
+  apis:
+    - id: graphql
+      name: "GraphQL API"
+      protocol: graphql
+      endpoint_template: "https://api.linear.app/graphql"
+      docs_url: "https://developers.linear.app/docs/graphql"
+      auth_preset: linear
+      recommended: true
+      supported_auth_methods:
+        - method: api_key
+          header_name: Authorization
+          header_prefix: ""
+          config_keys: [api_key, token]
+          description: "Linear personal API key (lin_api_...)"
+        - method: oauth2
+          header_name: Authorization
+          header_prefix: "Bearer "
+          config_keys: [oauth_token, access_token]
+          description: "Token obtained via Linear OAuth flow"
+      runtime_config_fields:
+        - name: api_key
+          required: true
+          secret: true
+          description: "Linear personal API key"
+      # Linear's root query exposes all major resources directly (no viewer
+      # nesting), making it well-suited for data sync. All list operations
+      # use Relay-style edges/node pagination.
+      graphql_operations:
+        - name: viewer
+          operation_name: viewer
+          operation_type: query
+          description: "Get the authenticated Linear user"
+          return_type: User
+          query_template: |
+            query GetViewer {
+              viewer {
+                id
+                name
+                displayName
+                email
+                active
+                createdAt
+                updatedAt
+                admin
+                archivedAt
+              }
+            }
+        - name: issues
+          operation_name: issues
+          operation_type: query
+          description: "List issues with Relay connection pagination"
+          return_type: IssueConnection
+          query_template: |
+            query GetIssues($first: Int, $after: String) {
+              issues(first: $first, after: $after, orderBy: updatedAt) {
+                edges {
+                  node {
+                    id
+                    identifier
+                    title
+                    description
+                    priority
+                    priorityLabel
+                    dueDate
+                    estimate
+                    url
+                    createdAt
+                    updatedAt
+                    completedAt
+                    canceledAt
+                    archivedAt
+                    state { id name type color }
+                    assignee { id name displayName email }
+                    team { id name key }
+                    project { id name }
+                    cycle { id number name }
+                    parent { id identifier title }
+                    labels { nodes { id name color } }
+                  }
+                  cursor
+                }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+        - name: projects
+          operation_name: projects
+          operation_type: query
+          description: "List projects with Relay connection pagination"
+          return_type: ProjectConnection
+          query_template: |
+            query GetProjects($first: Int, $after: String) {
+              projects(first: $first, after: $after, orderBy: updatedAt) {
+                edges {
+                  node {
+                    id
+                    name
+                    description
+                    slugId
+                    url
+                    state
+                    priority
+                    startDate
+                    targetDate
+                    progress
+                    createdAt
+                    updatedAt
+                    completedAt
+                    canceledAt
+                    archivedAt
+                    lead { id name displayName }
+                    teams { nodes { id name key } }
+                  }
+                  cursor
+                }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+        - name: teams
+          operation_name: teams
+          operation_type: query
+          description: "List teams with Relay connection pagination"
+          return_type: TeamConnection
+          query_template: |
+            query GetTeams($first: Int, $after: String) {
+              teams(first: $first, after: $after) {
+                edges {
+                  node {
+                    id
+                    name
+                    key
+                    description
+                    color
+                    icon
+                    createdAt
+                    updatedAt
+                    archivedAt
+                    issueCount
+                    cyclesEnabled
+                    timezone
+                  }
+                  cursor
+                }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+        - name: users
+          operation_name: users
+          operation_type: query
+          description: "List workspace members with Relay connection pagination"
+          return_type: UserConnection
+          query_template: |
+            query GetUsers($first: Int, $after: String) {
+              users(first: $first, after: $after) {
+                edges {
+                  node {
+                    id
+                    name
+                    displayName
+                    email
+                    active
+                    admin
+                    createdAt
+                    updatedAt
+                    archivedAt
+                    avatarUrl
+                    timezone
+                    url
+                  }
+                  cursor
+                }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+        - name: cycles
+          operation_name: cycles
+          operation_type: query
+          description: "List sprint cycles with Relay connection pagination"
+          return_type: CycleConnection
+          query_template: |
+            query GetCycles($first: Int, $after: String) {
+              cycles(first: $first, after: $after, orderBy: updatedAt) {
+                edges {
+                  node {
+                    id
+                    number
+                    name
+                    description
+                    startsAt
+                    endsAt
+                    completedAt
+                    createdAt
+                    updatedAt
+                    archivedAt
+                    progress
+                    completedIssueCountHistory
+                    issueCountHistory
+                    team { id name key }
+                  }
+                  cursor
+                }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+        - name: workflow_states
+          operation_name: workflowStates
+          operation_type: query
+          description: "List workflow states (issue status types)"
+          return_type: WorkflowStateConnection
+          query_template: |
+            query GetWorkflowStates($first: Int, $after: String) {
+              workflowStates(first: $first, after: $after) {
+                edges {
+                  node {
+                    id
+                    name
+                    type
+                    color
+                    description
+                    position
+                    createdAt
+                    updatedAt
+                    archivedAt
+                    team { id name key }
+                  }
+                  cursor
+                }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+
+stripe:
+  display_name: Stripe
+  category: payments
+  apis:
+    - id: rest
+      name: "REST API"
+      protocol: rest
+      endpoint_template: "https://api.stripe.com/v1"
+      docs_url: "https://stripe.com/docs/api"
+      auth_preset: stripe
+      recommended: true
+      supported_auth_methods:
+        - method: bearer
+          header_name: Authorization
+          header_prefix: "Bearer "
+          config_keys: [secret_key, api_key]
+          description: "Stripe secret key used as HTTP Basic auth password (Bearer in header)"
+      runtime_config_fields:
+        - name: secret_key
+          required: true
+          secret: true
+          description: "Stripe secret API key (sk_live_... or sk_test_...)"
+          validation_regex: "^sk_(live|test)_[A-Za-z0-9]+$"
+      # Stripe uses cursor-based pagination: pass `starting_after=<last_id>`
+      # to fetch the next page. `has_more: true` in the response signals more
+      # pages. Data is always at response["data"].
+      rest_resources:
+        - name: customers
+          endpoint: /customers
+          method: GET
+          pagination_type: cursor
+          pagination_param: starting_after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: data
+          cursor_path: ""
+          cursor_mode: last_item_id
+          id_field: id
+          supports_create: true
+          supports_update: true
+          supports_delete: true
+          supports_incremental: true
+          incremental_param: created[gte]
+          incremental_field: created
+          description: "Stripe customers"
+        - name: invoices
+          endpoint: /invoices
+          method: GET
+          pagination_type: cursor
+          pagination_param: starting_after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: data
+          cursor_path: ""
+          cursor_mode: last_item_id
+          id_field: id
+          supports_incremental: true
+          incremental_param: created[gte]
+          incremental_field: created
+          description: "Stripe invoices"
+        - name: charges
+          endpoint: /charges
+          method: GET
+          pagination_type: cursor
+          pagination_param: starting_after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: data
+          cursor_path: ""
+          cursor_mode: last_item_id
+          id_field: id
+          supports_incremental: true
+          incremental_param: created[gte]
+          incremental_field: created
+          description: "Stripe charges"
+        - name: payment_intents
+          endpoint: /payment_intents
+          method: GET
+          pagination_type: cursor
+          pagination_param: starting_after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: data
+          cursor_path: ""
+          cursor_mode: last_item_id
+          id_field: id
+          supports_incremental: true
+          incremental_param: created[gte]
+          incremental_field: created
+          description: "Stripe payment intents"
+        - name: subscriptions
+          endpoint: /subscriptions
+          method: GET
+          pagination_type: cursor
+          pagination_param: starting_after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: data
+          cursor_path: ""
+          cursor_mode: last_item_id
+          id_field: id
+          description: "Stripe subscriptions"
+        - name: products
+          endpoint: /products
+          method: GET
+          pagination_type: cursor
+          pagination_param: starting_after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: data
+          cursor_path: ""
+          cursor_mode: last_item_id
+          id_field: id
+          supports_create: true
+          supports_update: true
+          description: "Stripe products"
+        - name: prices
+          endpoint: /prices
+          method: GET
+          pagination_type: cursor
+          pagination_param: starting_after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: data
+          cursor_path: ""
+          cursor_mode: last_item_id
+          id_field: id
+          description: "Stripe prices"
+        - name: refunds
+          endpoint: /refunds
+          method: GET
+          pagination_type: cursor
+          pagination_param: starting_after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: data
+          cursor_path: ""
+          cursor_mode: last_item_id
+          id_field: id
+          description: "Stripe refunds"
+
+hubspot:
+  display_name: HubSpot
+  category: crm
+  apis:
+    - id: rest-v3
+      name: "REST API v3"
+      protocol: rest
+      endpoint_template: "https://api.hubapi.com"
+      docs_url: "https://developers.hubspot.com/docs/api/overview"
+      auth_preset: hubspot
+      recommended: true
+      supported_auth_methods:
+        - method: bearer
+          header_name: Authorization
+          header_prefix: "Bearer "
+          config_keys: [access_token, token]
+          description: "HubSpot private app access token"
+        - method: oauth2
+          header_name: Authorization
+          header_prefix: "Bearer "
+          config_keys: [oauth_token, access_token]
+          description: "HubSpot OAuth 2.0 access token"
+      runtime_config_fields:
+        - name: access_token
+          required: true
+          secret: true
+          description: "HubSpot private app access token"
+      # HubSpot CRM v3 uses cursor pagination. The next cursor is at
+      # response["paging"]["next"]["after"]. Data is at response["results"].
+      rest_resources:
+        - name: contacts
+          endpoint: /crm/v3/objects/contacts
+          method: GET
+          pagination_type: cursor
+          pagination_param: after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: results
+          cursor_path: paging.next.after
+          cursor_mode: response
+          id_field: id
+          supports_create: true
+          supports_update: true
+          update_method: PATCH
+          supports_delete: true
+          supports_incremental: true
+          incremental_param: ""
+          incremental_field: updatedAt
+          description: "HubSpot CRM contacts"
+        - name: companies
+          endpoint: /crm/v3/objects/companies
+          method: GET
+          pagination_type: cursor
+          pagination_param: after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: results
+          cursor_path: paging.next.after
+          cursor_mode: response
+          id_field: id
+          supports_create: true
+          supports_update: true
+          update_method: PATCH
+          supports_delete: true
+          description: "HubSpot CRM companies"
+        - name: deals
+          endpoint: /crm/v3/objects/deals
+          method: GET
+          pagination_type: cursor
+          pagination_param: after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: results
+          cursor_path: paging.next.after
+          cursor_mode: response
+          id_field: id
+          supports_create: true
+          supports_update: true
+          update_method: PATCH
+          description: "HubSpot CRM deals"
+        - name: tickets
+          endpoint: /crm/v3/objects/tickets
+          method: GET
+          pagination_type: cursor
+          pagination_param: after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: results
+          cursor_path: paging.next.after
+          cursor_mode: response
+          id_field: id
+          description: "HubSpot CRM support tickets"
+        - name: line_items
+          endpoint: /crm/v3/objects/line_items
+          method: GET
+          pagination_type: cursor
+          pagination_param: after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: results
+          cursor_path: paging.next.after
+          cursor_mode: response
+          id_field: id
+          description: "HubSpot CRM line items"
+        - name: owners
+          endpoint: /crm/v3/owners
+          method: GET
+          pagination_type: cursor
+          pagination_param: after
+          limit_param: limit
+          max_page_size: 100
+          response_data_key: results
+          cursor_path: paging.next.after
+          cursor_mode: response
+          id_field: id
+          description: "HubSpot CRM owners (sales reps)"
+        - name: pipelines
+          endpoint: /crm/v3/pipelines/deals
+          method: GET
+          pagination_type: none
+          response_data_key: results
+          id_field: id
+          description: "HubSpot deal pipelines"
+
+slack:
+  display_name: Slack
+  category: communication
+  apis:
+    - id: web-api
+      name: "Web API"
+      protocol: rest
+      endpoint_template: "https://slack.com/api"
+      docs_url: "https://api.slack.com/web"
+      auth_preset: slack
+      recommended: true
+      supported_auth_methods:
+        - method: bearer
+          header_name: Authorization
+          header_prefix: "Bearer "
+          config_keys: [bot_token, token]
+          description: "Slack bot token (xoxb-...)"
+      runtime_config_fields:
+        - name: bot_token
+          required: true
+          secret: true
+          description: "Slack bot token (xoxb-...)"
+          validation_regex: "^xoxb-[A-Za-z0-9-]+$"
+      # Slack Web API: all endpoints return JSON with ok: true/false.
+      # Cursor pagination is via response_metadata.next_cursor.
+      # Each method returns data under a method-specific key (e.g. "channels",
+      # "members", "users") — detected automatically via _extract_records.
+      rest_resources:
+        - name: channels
+          endpoint: /conversations.list
+          method: GET
+          pagination_type: cursor
+          pagination_param: cursor
+          limit_param: limit
+          max_page_size: 200
+          response_data_key: channels
+          cursor_path: response_metadata.next_cursor
+          cursor_mode: response
+          id_field: id
+          description: "Slack channels (conversations)"
+        - name: users
+          endpoint: /users.list
+          method: GET
+          pagination_type: cursor
+          pagination_param: cursor
+          limit_param: limit
+          max_page_size: 200
+          response_data_key: members
+          cursor_path: response_metadata.next_cursor
+          cursor_mode: response
+          id_field: id
+          description: "Slack workspace members"
+        - name: messages
+          endpoint: /conversations.history
+          method: GET
+          pagination_type: cursor
+          pagination_param: cursor
+          limit_param: limit
+          max_page_size: 200
+          response_data_key: messages
+          cursor_path: response_metadata.next_cursor
+          cursor_mode: response
+          id_field: ts
+          description: "Slack channel messages (requires channel param)"
+        - name: team_info
+          endpoint: /team.info
+          method: GET
+          pagination_type: none
+          response_data_key: team
+          id_field: id
+          description: "Slack workspace/team information"
+        - name: bots
+          endpoint: /bots.list
+          method: GET
+          pagination_type: cursor
+          pagination_param: cursor
+          limit_param: limit
+          max_page_size: 200
+          response_data_key: bots
+          cursor_path: response_metadata.next_cursor
+          cursor_mode: response
+          id_field: id
+          description: "Slack bots in the workspace"
+
+notion:
+  display_name: Notion
+  category: productivity
+  apis:
+    - id: rest
+      name: "REST API"
+      protocol: rest
+      endpoint_template: "https://api.notion.com/v1"
+      docs_url: "https://developers.notion.com/reference/intro"
+      auth_preset: notion
+      recommended: true
+      supported_auth_methods:
+        - method: bearer
+          header_name: Authorization
+          header_prefix: "Bearer "
+          config_keys: [integration_token, token]
+          description: "Notion integration token (secret_...)"
+      # Notion pins its API version via a REQUIRED constant header on every
+      # request. Sent automatically as a default header (not a user-input field).
+      constant_headers:
+        Notion-Version: "2022-06-28"
+      runtime_config_fields:
+        - name: integration_token
+          required: true
+          secret: true
+          description: "Notion integration token"
+      # Notion uses cursor pagination: next_cursor in the response root.
+      # Data is at response["results"]. has_more signals more pages.
+      # Notion-Version header must be set to "2022-06-28".
+      rest_resources:
+        - name: databases
+          endpoint: /databases
+          method: GET
+          pagination_type: cursor
+          pagination_param: start_cursor
+          limit_param: page_size
+          max_page_size: 100
+          response_data_key: results
+          cursor_path: next_cursor
+          cursor_mode: response
+          id_field: id
+          description: "Notion databases accessible to the integration"
+        - name: users
+          endpoint: /users
+          method: GET
+          pagination_type: cursor
+          pagination_param: start_cursor
+          limit_param: page_size
+          max_page_size: 100
+          response_data_key: results
+          cursor_path: next_cursor
+          cursor_mode: response
+          id_field: id
+          description: "Notion workspace users"
+        - name: pages
+          endpoint: /search
+          method: POST
+          pagination_type: cursor
+          pagination_param: start_cursor
+          limit_param: page_size
+          max_page_size: 100
+          response_data_key: results
+          cursor_path: next_cursor
+          cursor_mode: response
+          id_field: id
+          description: "Notion pages (via search endpoint, filter=page)"
+        - name: blocks
+          endpoint: /blocks
+          method: GET
+          pagination_type: cursor
+          pagination_param: start_cursor
+          limit_param: page_size
+          max_page_size: 100
+          response_data_key: results
+          cursor_path: next_cursor
+          cursor_mode: response
+          id_field: id
+          description: "Notion blocks (requires block_id param)"
+
+pipedrive:
+  display_name: Pipedrive
+  category: crm
+  apis:
+    - id: rest-v1
+      name: "REST API v1"
+      protocol: rest
+      endpoint_template: "https://api.pipedrive.com/v1"
+      docs_url: "https://developers.pipedrive.com/docs/api/v1"
+      auth_preset: pipedrive
+      recommended: true
+      supported_auth_methods:
+        # Pipedrive v1 authenticates via the ?api_token= URL query param, NOT a
+        # header — so this is api_key_query with query_param, not plain api_key.
+        - method: api_key_query
+          query_param: api_token
+          header_name: ""
+          header_prefix: ""
+          config_keys: [api_token]
+          description: "Pipedrive API token passed as ?api_token=<token> query param"
+      runtime_config_fields:
+        - name: api_token
+          required: true
+          secret: true
+          description: "Pipedrive personal API token (Settings → Personal preferences → API)"
+      # Pipedrive uses offset/limit pagination. Data is at response["data"].
+      # Next-page cursor is response["additional_data"]["pagination"]["next_start"].
+      rest_resources:
+        - name: deals
+          endpoint: /deals
+          method: GET
+          pagination_type: offset
+          pagination_param: start
+          limit_param: limit
+          max_page_size: 500
+          response_data_key: data
+          id_field: id
+          supports_incremental: true
+          incremental_param: since_timestamp
+          incremental_field: update_time
+        - name: persons
+          endpoint: /persons
+          method: GET
+          pagination_type: offset
+          pagination_param: start
+          limit_param: limit
+          max_page_size: 500
+          response_data_key: data
+          id_field: id
+          supports_incremental: true
+          incremental_param: since_timestamp
+          incremental_field: update_time
+        - name: organizations
+          endpoint: /organizations
+          method: GET
+          pagination_type: offset
+          pagination_param: start
+          limit_param: limit
+          max_page_size: 500
+          response_data_key: data
+          id_field: id
+          supports_incremental: true
+          incremental_param: since_timestamp
+          incremental_field: update_time
+        - name: activities
+          endpoint: /activities
+          method: GET
+          pagination_type: offset
+          pagination_param: start
+          limit_param: limit
+          max_page_size: 500
+          response_data_key: data
+          id_field: id
+          supports_incremental: true
+          incremental_param: since_timestamp
+          incremental_field: update_time
+        - name: pipelines
+          endpoint: /pipelines
+          method: GET
+          pagination_type: offset
+          pagination_param: start
+          limit_param: limit
+          max_page_size: 500
+          response_data_key: data
+          id_field: id
+        - name: stages
+          endpoint: /stages
+          method: GET
+          pagination_type: offset
+          pagination_param: start
+          limit_param: limit
+          max_page_size: 500
+          response_data_key: data
+          id_field: id

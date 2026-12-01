@@ -1,0 +1,67 @@
+# Authoritativeness Thresholds Configuration
+#
+# Controls how strictly we validate Context7 documentation quality and enforce
+# endpoint subset matching during connector generation.
+#
+# VERSION: 1.0.0
+
+# Global thresholds (can be overridden per-category)
+default_thresholds:
+  # Authoritativeness score thresholds
+  # Score is 0.0-1.0 based on Context7 data completeness + correctness signals
+  authoritative_threshold: 0.8    # >= 0.8: fail-closed subset validation
+  partial_threshold: 0.5          # 0.5-0.8: hybrid (warnings + conservative filtering)
+  # < 0.5: fallback-safe (use curated defaults)
+  
+  # Minimum documentation signals for authoritativeness scoring
+  min_endpoints_for_authority: 10      # Need at least this many structured endpoints
+  min_doc_length_for_authority: 1000   # Need at least this many chars of documentation
+  
+  # Endpoint validation strictness (when authoritative)
+  min_endpoints_for_endpoint_contradiction: 10
+  min_endpoints_for_method_contradiction: 5
+  min_endpoints_for_param_contradiction: 5
+
+# Category-specific overrides
+category_overrides:
+  api_saas:
+    authoritative_threshold: 0.8
+    partial_threshold: 0.5
+    min_endpoints_for_authority: 8
+    min_doc_length_for_authority: 800
+    
+  cloud_storage:
+    authoritative_threshold: 0.75
+    partial_threshold: 0.5
+    min_endpoints_for_authority: 5
+    min_doc_length_for_authority: 500
+    # Storage APIs have fewer endpoints, so lower bar
+    
+  relational_db:
+    authoritative_threshold: 0.7
+    partial_threshold: 0.5
+    min_endpoints_for_authority: 3
+    min_doc_length_for_authority: 800
+    # DBs often have minimal HTTP APIs; docs focus on connection/query
+
+# Scoring weights (how much each signal contributes to final score)
+scoring_weights:
+  # Context7 structured data completeness
+  has_structured_endpoints: 0.4
+  has_auth_info: 0.15
+  has_rate_limits: 0.05
+  
+  # Documentation quality signals
+  doc_length_adequate: 0.2
+  doc_source_authoritative: 0.1  # docs.* or developers.* domains
+  
+  # Endpoint quality signals
+  endpoints_have_methods: 0.05
+  endpoints_have_parameters: 0.05
+
+# Auth type inference confidence boosters
+auth_confidence_boost:
+  explicit_oauth_in_docs: 0.1
+  explicit_api_key_in_docs: 0.1
+  bearer_token_in_docs: 0.1
+

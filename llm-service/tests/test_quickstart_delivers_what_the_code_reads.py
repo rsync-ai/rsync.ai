@@ -60,7 +60,6 @@ import re
 
 import pytest
 import yaml
-from _cut_collection import removed_by_the_cut
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 QUICKSTART = REPO / "docker-compose.quickstart.yml"
@@ -224,15 +223,19 @@ def test_the_derivation_is_not_vacuous():
     for name, modules in reachable.items():
         assert len(modules) > 1, f"{name}: import walk found only the entrypoint itself"
 
-    # And the walk must DISCRIMINATE, not just return everything. tool-generator runs
+    # And the walk must DISCRIMINATE, not just return everything. Since v0.3.0 every
+    # Python service in this file reaches the limiter (tool-generator runs the full
+    # generator), so the negative case is the Helm chart's tool-generator entrypoint,
     # src.lifecycle.main, which deliberately reaches neither the limiter nor the
-    # tracer; if every service came back reaching every module the guard below would
-    # be asserting nothing about anything.
+    # tracer. A walk that returned every module would find both there, and the guards
+    # below would be asserting nothing about anything.
     reaches_limiter = {n for n, m in reachable.items() if RATELIMIT_MODULE in m}
     assert reaches_limiter, "no service reaches the rate limiter -- walk is broken"
-    assert reaches_limiter != set(reachable), (
-        "every service reaches the rate limiter; expected the connector-lifecycle "
-        "entrypoint not to"
+    control = _reachable("src.lifecycle.main")
+    assert len(control) > 1, "src.lifecycle.main: import walk found only the entrypoint itself"
+    assert RATELIMIT_MODULE not in control and TELEMETRY_MODULE not in control, (
+        "the walk says src.lifecycle.main reaches the rate limiter or the tracer; it "
+        "deliberately reaches neither, so the walk is returning everything"
     )
 
 
@@ -710,10 +713,6 @@ def test_a_cloud_service_that_calls_an_llm_is_given_every_llm_setting(stack):
         if module and _module_path(module) is not None and _builds_llm_client(module) and not env_files.get(name):
             callers.append(name)
     expected = {"llm-service", "tool-generator"}
-    # The public cut strips the connector generator: its compose service runs
-    # src.lifecycle.main there, which builds no model client.
-    if removed_by_the_cut("src/agents/tool_generator/service.py"):
-        expected.discard("tool-generator")
     assert expected <= set(callers), (
         f"the census found only {sorted(callers)} building a model client with no env_file "
         f"in the {stack} stack; a caller moved or the derivation broke"

@@ -1,8 +1,10 @@
-"""The public flip runs two path lists, and they must not overlap.
+"""The public flip's removal list must not delete what a published image is built from.
 
-`scripts/flip/excludes.txt` (runbook 2b) removes whole trees from the public repo.
-`llm-service/oss-strip-list.txt` (runbook 2a) cuts INSIDE llm-service, keeping the
-parts the published images need. Different questions, both run, same cut.
+`scripts/flip/excludes.txt` (runbook 2b) removes whole trees from the public repo, and
+llm-service ships whole: `Dockerfile.community` COPYs all of its `src/`. Until v0.3.0 a
+second list, `llm-service/oss-strip-list.txt` (runbook 2a), cut the AI connector
+generator from INSIDE llm-service, and the two lists had to stay apart; that list is
+gone, and the rule that excludes.txt keeps out of llm-service/ is what remains.
 
 The failure this file exists to catch: excludes.txt naming a path that
 `Dockerfile.community` COPYs. That Dockerfile builds `llm-service-oss` -- the image
@@ -11,7 +13,7 @@ from the public tree and the flip still *looks* clean: the image is already on G
 so the one-command install keeps working, and the break only surfaces at the next
 release, from a tree that can no longer build what it publishes.
 
-The two lists were written in separate PRs against different assumptions -- #868's
+excludes.txt and the image COPY lists were written in separate PRs against different assumptions -- #868's
 excludes.txt named five paths under llm-service/ (whole-directory deletes, written
 when no llm-service image was published at all), while #867 published one and kept
 four of those five. Nothing compared them until this test.
@@ -30,7 +32,7 @@ A module skip is the cheaper price.
 
 The skip predicate is the DIRECTORY, not the file. `scripts/flip` gone means the cut ran;
 `scripts/flip` present with no `excludes.txt` in it means the list was renamed, and this
-guard has to be red for that -- a silently-skipped comparison is how the two lists were
+guard has to be red for that -- a silently-skipped comparison is how excludes.txt and the images were
 allowed to diverge in the first place.
 """
 
@@ -108,15 +110,17 @@ def test_inputs_are_non_empty():
     excludes = _excludes()
     assert len(excludes) >= 15, f"excludes.txt parsed to {len(excludes)}: {excludes}"
 
+    # Since v0.3.0 the community image COPYs all of src/ (an allowlist before), so
+    # the floor is that one source, not a count.
     community = _copy_sources(DOCKERFILE_COMMUNITY)
-    assert len(community) >= 15, f"Dockerfile.community COPY parse: {community}"
+    assert "src" in community, f"Dockerfile.community COPY parse: {community}"
 
     lifecycle = _copy_sources(DOCKERFILE_LIFECYCLE)
     assert len(lifecycle) >= 4, f"Dockerfile.oss COPY parse: {lifecycle}"
 
 
 def test_excludes_name_nothing_under_llm_service():
-    """The documented split: llm-service is 2a's tree, not 2b's.
+    """The documented rule: excludes.txt removes nothing under llm-service/.
 
     Stated as its own test because it is the rule a reader can actually follow.
     The overlap test below is the consequence; this one is the cause.
@@ -124,9 +128,9 @@ def test_excludes_name_nothing_under_llm_service():
     strays = [p for p in _excludes() if p == "llm-service" or p.startswith("llm-service/")]
     assert not strays, (
         f"scripts/flip/excludes.txt names {len(strays)} path(s) under llm-service/: {strays}. "
-        "That tree is cut by llm-service/oss-strip-list.txt (runbook 2a), which removes the "
-        "moat from INSIDE the packages the published images are built from. A whole-directory "
-        "entry here deletes what Dockerfile.community COPYs."
+        "That tree is the build context of the published llm-service-oss and "
+        "connector-lifecycle images, and Dockerfile.community COPYs all of src/, so an "
+        "entry here deletes what the public repo must be able to rebuild."
     )
 
 

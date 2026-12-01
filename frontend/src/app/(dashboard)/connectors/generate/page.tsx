@@ -24,8 +24,8 @@ import { useWorkspaceRole } from "@/contexts/WorkspaceContext"
  * The `?discover=1` query param is no longer required (kept silently for
  * back-compat with any old bookmarks).
  *
- * Where the discovery service is not served (the community image strips
- * it), the page offers SpecUploadFlow instead: the same generate endpoint,
+ * Where the discovery service is not served (the Helm chart's spec-only
+ * lifecycle service), the page offers SpecUploadFlow instead: the same generate endpoint,
  * fed an OpenAPI document. Which one is decided by probing the service, never
  * by an edition flag, and only a 404 selects the upload screen.
  */

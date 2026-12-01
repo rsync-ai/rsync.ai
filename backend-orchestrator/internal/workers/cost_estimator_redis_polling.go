@@ -35,21 +35,7 @@ func (w *CostEstimatorWorker) startRedisPoller() {
 	logger := log.WithField("component", "redis_poller").WithField("worker", "cost_estimator")
 	logger.Info("🔄 Starting Redis poller for cost_estimator requests (V2 workflows)")
 
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-w.ctx.Done():
-			logger.Info("Redis poller stopped")
-			return
-
-		case <-ticker.C:
-			if err := w.pollAndProcessRequests(); err != nil {
-				logger.WithError(err).Debug("Poll error")
-			}
-		}
-	}
+	pollCorrelationRequests(w.ctx, w.correlationClient, "cost_estimator", logger, w.pollAndProcessRequests)
 }
 
 func (w *CostEstimatorWorker) pollAndProcessRequests() error {

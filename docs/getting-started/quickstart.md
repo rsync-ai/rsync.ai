@@ -29,9 +29,24 @@ curl -sSL https://raw.githubusercontent.com/rsync-ai/rsync.ai/main/install.sh | 
 The host floor drops back to 6 GB, and the installer writes the resolved set into the
 `compose.sh` it leaves behind, so running compose by hand later keeps the same choice.
 
+**Server size.** The installer also sizes the stack to the machine: memory ceilings,
+the Kafka and Kafka Connect heaps, Redis `maxmemory`, each service's Postgres pool and
+Postgres `max_connections`. By default (`RSYNC_SIZE=auto`) it picks from the CPUs and
+memory Docker reports: `small` at 2 vCPU or less or under 12 GiB, `large` at 8+ vCPU
+with 30+ GiB, `medium` (the compose file's own defaults) otherwise. `small` caps the
+orchestrator at 1 GB, so a run copies two tables at once instead of five; `large` is
+not yet measured on such a host. To choose one, put it on the `bash` side of the pipe:
+
+```bash
+curl -sSL https://raw.githubusercontent.com/rsync-ai/rsync.ai/main/install.sh | RSYNC_SIZE=medium bash
+```
+
+The choice is kept as `RSYNC_SIZE` in `.env`, and a comment block there explains each
+size. `RSYNC_SIZE=custom` leaves every sized line as you edited it.
+
 Running the same command again on a machine that already has rsync.ai upgrades it in place. It keeps your existing `.env` and, before it pulls or starts anything, checks two things:
 
-- **Settings.** Every variable the new compose file requires must have a value in `.env`. A missing internal secret that the installer generates on a fresh install (`INTERNAL_SERVICE_SECRET`, `JWT_SECRET`, `REDIS_PASSWORD`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `BLOB_STAGING_ACCESS_KEY`, `BLOB_STAGING_SECRET_KEY`) is generated and added, and the installer says so. `POSTGRES_PASSWORD` and `ENCRYPTION_KEY` are never generated, because a new value would lock you out of the existing database or make saved connection credentials unreadable: if either is missing the installer stops and asks you to add the original value. Values already in `.env` are never changed. A line with nothing after the `=` counts as missing, and a line written as `export NAME=value` counts as set, the same way compose reads it.
+- **Settings.** Every variable the new compose file requires must have a value in `.env`. A missing internal secret that the installer generates on a fresh install (`INTERNAL_SERVICE_SECRET`, `JWT_SECRET`, `REDIS_PASSWORD`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `BLOB_STAGING_ACCESS_KEY`, `BLOB_STAGING_SECRET_KEY`) is generated and added, and the installer says so. `POSTGRES_PASSWORD` and `ENCRYPTION_KEY` are never generated, because a new value would lock you out of the existing database or make saved connection credentials unreadable: if either is missing the installer stops and asks you to add the original value. Values already in `.env` are never changed, except the sizing lines that `RSYNC_SIZE` manages, which each run rewrites for the chosen size (set `RSYNC_SIZE=custom` to keep your own). An `.env` from before sizes existed that already sets one of those lines is kept as it is and recorded as `custom`. A line with nothing after the `=` counts as missing, and a line written as `export NAME=value` counts as set, the same way compose reads it.
 - **Ports.** Each host port the compose file publishes (5001 and 3000 by default) must be free or already held by this install's own containers. If another program or container holds one, the installer stops, names the port and what holds it, and explains how to free it or move rsync.ai to another port. Containers from the existing install are recreated only where their image or settings changed, and the data volumes are kept. If you are sure a reported port is free, put `RSYNC_SKIP_PORT_CHECK=1` on the `bash` side of the pipe to skip that check.
 
 For detailed self-hosting instructions (TLS, secrets management, backup, upgrades) see [deployment/self-hosting.md](../deployment/self-hosting.md).

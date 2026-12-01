@@ -765,6 +765,21 @@ failure the alias was added to end. Documented as this name too
       key: POSTGRES_PASSWORD
 {{- end -}}
 
+{{/*
+  A Go service's pool caps on pipeline_db. Call with
+  (dict "pool" .Values.<component>.dbPool "prefix" "DB"): the gateway, the
+  orchestrator and the sink read DB_MAX_*, the temporal-adapter reads
+  POSTGRES_MAX_*. Unset, each binary falls back to its own default (25 open for
+  the gateway, orchestrator and adapter), which is how one idle install used to
+  hold most of max_connections. values.yaml temporal.sqlPool has the budget.
+*/}}
+{{- define "rsync-ai.dbPoolEnv" -}}
+- name: {{ .prefix }}_MAX_OPEN_CONNS
+  value: {{ .pool.maxOpenConns | int | quote }}
+- name: {{ .prefix }}_MAX_IDLE_CONNS
+  value: {{ .pool.maxIdleConns | int | quote }}
+{{- end -}}
+
 {{- define "rsync-ai.redisEnv" -}}
 - name: REDIS_HOST
   value: {{ include "rsync-ai.redis.host" . | quote }}

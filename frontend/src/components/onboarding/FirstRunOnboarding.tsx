@@ -247,6 +247,14 @@ export function FirstRunOnboarding({ initial }: { initial: OnboardingCounts }) {
                 <span className="font-mono text-xs">{demo.destination_database ?? "demo"}</span> database that ships with this
                 stack, so you can build and run a real pipeline end to end — nothing to sign up for.
               </p>
+              {/* The seed deploys the sample-data and Postgres connector containers
+                  on first use, which takes about a minute on a small host. A bare
+                  spinner for that long reads as hung. */}
+              {seeding && (
+                <p role="status" className="mt-2 text-sm text-violet-700 dark:text-violet-300">
+                  Starting the sample-data and Postgres connectors. The first time takes about a minute.
+                </p>
+              )}
               {seedError && (
                 <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
                   {seedError}

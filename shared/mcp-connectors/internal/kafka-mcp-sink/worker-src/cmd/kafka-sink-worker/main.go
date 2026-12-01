@@ -4181,9 +4181,13 @@ func main() {
 			logf("error", "postgres open error: %v", err)
 			pgDB = nil
 		} else {
-			pgDB.SetMaxOpenConns(10)
-			pgDB.SetMaxIdleConns(5)
+			maxOpen, maxIdle := resolveLedgerPool()
+			pgDB.SetMaxOpenConns(maxOpen)
+			pgDB.SetMaxIdleConns(maxIdle)
 			pgDB.SetConnMaxLifetime(5 * time.Minute)
+			// One pool per worker, one worker per sink: without an idle timeout every
+			// running sink pinned maxIdle connections on pipeline_db while idle.
+			pgDB.SetConnMaxIdleTime(1 * time.Minute)
 			// Bound the readiness ping: sql.Open does not connect, so this is the
 			// first real TCP connect to pipeline_db. Without a deadline a firewalled /
 			// partitioned host (packets DROPPED, not refused) blocks for the OS default

@@ -18,6 +18,9 @@ This directory contains **service-scoped** documentation in two layers:
 - **LLM Service**: `llm-service/` (LLM gateway)
   - `docs/services/llm-service/HLD.md`
   - `docs/services/llm-service/LLD.md`
+- **Tool Generator**: `llm-service/` (tool-generator command)
+  - `docs/services/tool-generator/HLD.md`
+  - `docs/services/tool-generator/LLD.md`
 - **Planner**: `llm-service/` (planner command)
   - `docs/services/planner/HLD.md`
   - `docs/services/planner/LLD.md`

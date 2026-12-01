@@ -49,7 +49,7 @@ interface Failure {
  * Generate a connector from an OpenAPI / Swagger document.
  *
  * Shown instead of DiscoveryFlow where the discovery service is not served
- * (the community image strips it). It posts to the same guarded
+ * (the Helm chart's spec-only lifecycle service). It posts to the same guarded
  * /api/v1/connectors/generate as the wizard, with the document inline.
  */
 export function SpecUploadFlow() {

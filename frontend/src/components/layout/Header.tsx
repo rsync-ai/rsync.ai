@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react"
 import { usePathname, useRouter } from "next/navigation"
+import Link from "next/link"
 import { useTheme } from "next-themes"
 import { useUIStore } from "@/lib/store/useUIStore"
 import { Button } from "@/components/ui/button"
@@ -52,6 +53,7 @@ import { toWorkspaceSlug } from "@/lib/workspace/slug"
 import { resolveWorkspaceSwitchTarget } from "@/lib/workspace/scoped-routes"
 import { API_ENDPOINTS } from "@/lib/config/api"
 import { useFeatureFlags } from "@/config/features"
+import { useWorkspace } from "@/contexts/WorkspaceContext"
 import { AssistantLauncher } from "@/components/assistant/AssistantLauncher"
 import {
   listNotifications,
@@ -130,9 +132,11 @@ export function Header({ user }: HeaderProps) {
   const [notifications, setNotifications] = useState<AppNotification[]>([])
   const [unreadCount, setUnreadCount] = useState(0)
 
-  // Workspace state
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([])
-  const [activeWorkspace, setActiveWorkspace] = useState<Workspace | null>(null)
+  // The workspace list and the active one come from the shared WorkspaceContext,
+  // the same copy the settings hub and role gates read. The header used to fetch
+  // and keep its own, so a rename on /workspace/settings (which refreshes the
+  // context) never reached it: the label said "Workspace" until a reload.
+  const { workspaces, activeWorkspace } = useWorkspace()
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [newWorkspaceName, setNewWorkspaceName] = useState("")
   const [creating, setCreating] = useState(false)
@@ -140,52 +144,17 @@ export function Header({ user }: HeaderProps) {
   // than just closing — guiding the owner to invite teammates / add a connection.
   const [createdWorkspace, setCreatedWorkspace] = useState<Workspace | null>(null)
 
-  // No captureWorkspace() guard here, deliberately: /workspaces is USER-scoped, not
-  // workspace-scoped — it returns the same list whichever workspace is active — and
-  // `saved` below is read after the await, so the resolution already uses the
-  // current selection. Everything that IS workspace-scoped does guard.
-  const fetchWorkspaces = useCallback(async () => {
-    try {
-      const res = await authFetch(API_ENDPOINTS.WORKSPACES.LIST)
-      if (!res.ok) return
-      const data = await res.json() as { workspaces: Workspace[] }
-      const list = data.workspaces ?? []
-      setWorkspaces(list)
-      // Restore last selected or default to first
-      const saved = getActiveWorkspaceId()
-      const found = list.find((w) => w.id === saved) ?? list[0] ?? null
-      setActiveWorkspace(found)
-      // Keep the persisted selection in sync with what we resolved — but only when it
-      // actually changed, so this fetch doesn't re-dispatch the change event and
-      // re-enter the subscriber below (which would loop). This also CLEARS a stale
-      // selection: if the stored active workspace has vanished (deleted here or
-      // elsewhere) `found` falls back to a survivor, or to null when the list is empty
-      // — either way we never leave the selection pointing at a deleted workspace.
-      const nextId = found?.id ?? null
-      if (nextId !== saved) setActiveWorkspaceId(nextId)
-    } catch {
-      // ignore — non-critical UI element
-    }
-  }, [])
-
   useEffect(() => {
     setMounted(true)
-    void fetchWorkspaces()
-    // Re-sync the switcher whenever the active workspace changes — e.g. after a
-    // workspace is deleted, the delete flow re-points the active selection, and the
-    // deleted entry must drop out of this list so it can't be re-selected. The guard
-    // in fetchWorkspaces stops this once the resolved selection matches what's stored
-    // (a concurrent external mutation may run a couple of cycles before settling).
-    return onActiveWorkspaceChange(() => void fetchWorkspaces())
-  }, [fetchWorkspaces])
+  }, [])
 
   // Switching workspace re-scopes every request. Leaving a dead detail route is
   // NOT handled here — it belongs to the subscription below, which sees every
   // change to the active workspace, not just the ones this dropdown causes. All
   // this does is set the selection and refresh the routes that survive it.
-  const switchWorkspace = (ws: Workspace) => {
-    setActiveWorkspace(ws)
-    // Dispatches ACTIVE_WORKSPACE_EVENT synchronously → the redirect effect runs.
+  const switchWorkspace = (ws: { id: string }) => {
+    // Dispatches ACTIVE_WORKSPACE_EVENT synchronously: the context re-resolves the
+    // active workspace, the shell re-mounts the page, the redirect effect runs.
     setActiveWorkspaceId(ws.id)
     if (!resolveWorkspaceSwitchTarget(pathname ?? "")) router.refresh()
   }
@@ -309,8 +278,9 @@ export function Header({ user }: HeaderProps) {
         return
       }
       const ws = await res.json() as Workspace
-      setWorkspaces((prev) => [...prev, ws])
-      switchWorkspace(ws) // make the new workspace active immediately
+      // Make it active at once. The context refetches the list on every switch,
+      // so the switcher gains the new row from the server.
+      switchWorkspace(ws)
       setCreatedWorkspace(ws) // switch the dialog to its "next steps" view
       toast.success(`Workspace "${ws.name}" created`)
     } catch {
@@ -375,14 +345,20 @@ export function Header({ user }: HeaderProps) {
       </div>
 
       {/* Workspace Switcher */}
+      {/* One workspace, nothing to switch to: the label links to its settings,
+          where an owner or admin renames it. Without the link the only way to
+          rename a self-host's "Workspace" was the sidebar item, which nobody
+          connects with the name shown up here. */}
       {mounted && singleWorkspace && workspaces.length === 1 && (
-        <div
-          title={activeWorkspace?.name}
-          className="flex items-center gap-1.5 max-w-[160px] sm:max-w-[320px] px-2 text-xs"
+        <Link
+          href="/workspace/settings"
+          title={`${activeWorkspace?.name ?? workspaces[0].name} — workspace settings`}
+          aria-label={`${activeWorkspace?.name ?? workspaces[0].name} — workspace settings`}
+          className="flex items-center gap-1.5 max-w-[160px] sm:max-w-[320px] h-8 px-2 rounded-md text-xs hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Building2 className="h-3.5 w-3.5 shrink-0 text-violet-500" />
           <span className="truncate">{activeWorkspace?.name ?? workspaces[0].name}</span>
-        </div>
+        </Link>
       )}
       {mounted && workspaces.length > 0 && !(singleWorkspace && workspaces.length === 1) && (
         <DropdownMenu>

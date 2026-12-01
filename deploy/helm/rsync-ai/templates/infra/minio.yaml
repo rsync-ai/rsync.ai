@@ -209,6 +209,6 @@ spec:
                 || echo "WARN: could not set ILM rule (mc version?); sink-side delete is primary cleanup"
               echo "bucket {{ .Values.objectStorage.bucket }} ready"
           resources:
-            requests: { cpu: 50m, memory: 64Mi }
+            requests: { cpu: 25m, memory: 64Mi }
             limits: { memory: 128Mi }
 {{- end }}

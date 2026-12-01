@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event"
 import type { Mock } from "vitest"
 
 import { Header } from "@/components/layout/Header"
+import { WorkspaceProvider } from "@/contexts/WorkspaceContext"
 import { authFetch } from "@/lib/api/auth-fetch"
 import { ACTIVE_WORKSPACE_KEY } from "@/lib/workspace/active-workspace"
 
@@ -97,7 +98,7 @@ describe("Header — New Workspace dialog v2", () => {
   it("explains what a workspace is", async () => {
     const user = userEvent.setup()
     wireFetch()
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
     await openCreateDialog(user)
     expect(await screen.findByText(/connections, pipelines/i)).toBeInTheDocument()
   })
@@ -105,7 +106,7 @@ describe("Header — New Workspace dialog v2", () => {
   it("previews the slug live as you type (mirroring the backend)", async () => {
     const user = userEvent.setup()
     wireFetch()
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
     await openCreateDialog(user)
     const input = await screen.findByPlaceholderText(/acme/i)
     await user.type(input, "Acme Corp")
@@ -115,7 +116,7 @@ describe("Header — New Workspace dialog v2", () => {
   it("after creating, shows next-step CTAs and can jump to inviting the team", async () => {
     const user = userEvent.setup()
     wireFetch()
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
     await openCreateDialog(user)
     const input = await screen.findByPlaceholderText(/acme/i)
     await user.type(input, "New Team")
@@ -141,7 +142,7 @@ describe("Header — New Workspace dialog v2", () => {
       }
       return { ok: true, status: 200, json: async () => ({}) }
     })
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
     await openCreateDialog(user)
     const input = await screen.findByPlaceholderText(/acme/i)
     await user.type(input, "Dupe")
@@ -155,7 +156,7 @@ describe("Header — New Workspace dialog v2", () => {
   it("the switcher links to the workspace settings hub", async () => {
     const user = userEvent.setup()
     wireFetch()
-    render(<Header />)
+    render(<Header />, { wrapper: WorkspaceProvider })
     await screen.findByText("Team A")
     await user.click(screen.getByRole("button", { name: /switch workspace/i }))
     await user.click(await screen.findByText(/workspace settings/i))

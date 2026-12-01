@@ -1,4 +1,5 @@
-# OSS / community edition overlay — build the moat-free images from source.
+# Self-host overlay — build the self-host images from this working tree instead of
+# pulling the published ones.
 #
 # ── THIS FILE IS NOT STANDALONE ──────────────────────────────────────────────
 # It is an overlay. Rendering it alone fails, by design:
@@ -26,25 +27,30 @@
 #
 #     docker compose -f docker-compose.quickstart.yml -f docker-compose.oss.yml up -d
 #
-# Validate the merge before starting anything (rc=0 and 17 services today):
+# Validate the merge before starting anything (rc=0, and the same service list
+# as the quickstart alone: this file adds no service):
 #
 #     docker compose -f docker-compose.quickstart.yml -f docker-compose.oss.yml \
 #         config --services
 #
 # ── WHAT THIS OVERLAY ACTUALLY CHANGES ───────────────────────────────────────
-# The quickstart ALREADY runs the moat-free lifecycle service: it pulls
-# `ghcr.io/rsync-ai/connector-lifecycle` for `tool-generator` and runs
-# `src.lifecycle.main`. This overlay does NOT introduce that — it switches three
-# services from PULLING the published images to BUILDING them from this working
-# tree. Diff of the rendered project, quickstart alone -> quickstart + this file:
+# It switches three services from PULLING the published images to BUILDING them
+# from this working tree. Diff of the rendered project, quickstart alone ->
+# quickstart + this file:
 #
-#     tool-generator      ghcr.io/rsync-ai/connector-lifecycle:latest
-#                      -> rsync-ai/connector-lifecycle:local   (llm-service/Dockerfile.oss)
+#     tool-generator      ghcr.io/rsync-ai/llm-service-oss:latest
+#                      -> rsync-ai/llm-service-oss:local       (llm-service/Dockerfile.community)
 #     connector-seed      ghcr.io/rsync-ai/connector-seed:latest
 #                      -> rsync-ai/connector-seed:local        (shared/mcp-connectors/Dockerfile.seed)
 #     connector-deployer  ghcr.io/rsync-ai/connector-deployer:latest  (tag kept)
 #                      +  build: ./connector-deployer
-#     tool-generator container_name  rsync-ai-tool-generator -> rsync-ai-connector-lifecycle
+#
+# tool-generator keeps the quickstart's command, so it runs the connector generator
+# the release runs (`src.agents.tool_generator.service`: an API's URL or docs in,
+# a connector out, on your own LLM key; an uploaded OpenAPI spec needs no key).
+# Until v0.3.0 this overlay built the spec-only connector-lifecycle image
+# (llm-service/Dockerfile.oss) instead. That image now runs only on the Helm
+# chart, and scripts/oss-deploy-smoke.sh builds it on its own.
 #
 # Nothing else differs. `depends_on`, networks, volumes and every env var are
 # identical to the quickstart's — so use this file when you want to run YOUR
@@ -68,9 +74,9 @@
 # only under `--profile generate`. Naming it in `--scale` scales a service the
 # rendered project does not contain.
 #
-# `llm-service` and `planner` ARE in the default project and are pullable: both
-# run the stripped `ghcr.io/rsync-ai/llm-service-oss` image, not the moat build,
-# so their presence is deliberate rather than a leak. Scaling them to 0 is a
+# `llm-service` and `planner` ARE in the default project and still pull the
+# published `ghcr.io/rsync-ai/llm-service-oss`, the image tool-generator builds
+# here (this overlay builds only the three above). Scaling them to 0 is a
 # resource choice (the Go data plane's REST create+run path is Python-free and
 # every LLM feature degrades gracefully when absent), not a requirement:
 #
@@ -78,10 +84,7 @@
 #         up -d --scale llm-service=0 --scale planner=0
 #
 # ── OSS/cloud split ──────────────────────────────────────────────────────────
-# No runtime edition gate anywhere in this file. `RSYNC_EDITION: community`
-# below is cosmetic — its only reads are the `edition` field of the
-# lifecycle service's /health and /version bodies (llm-service/src/lifecycle/
-# main.py:52,60), and nothing branches on it. `RSYNC_BILLING_ENFORCED` is
+# No runtime edition gate anywhere in this file. `RSYNC_BILLING_ENFORCED` is
 # deliberately NOT set here: it defaults to enforced (the cloud behavior) and
 # only docker-compose.quickstart.yml, the base underneath, sets it false.
 # See docs/internal/oss-cloud-runtime-split.md.
@@ -108,9 +111,8 @@ services:
       - mcp_connectors:/target
 
   # Connector Deployer (SEC-H-02): THE trusted socket-holder for the OSS stack.
-  # tool-generator (the connector-lifecycle image below) drops root + the docker
-  # socket and delegates JIT build/run to this small no-LLM Go service over an
-  # authenticated internal RPC. Same Go image the cloud stack uses — the OSS/cloud
+  # tool-generator runs without root or the docker socket and delegates JIT
+  # build/run to this small no-LLM Go service over an authenticated internal RPC. Same Go image the cloud stack uses — the OSS/cloud
   # split stays at the compose layer, no runtime edition gate. Identical in shape
   # to the connector-deployer in docker-compose.quickstart.yml (the layer this file
   # sits on), so layering merges cleanly. See
@@ -146,46 +148,17 @@ services:
       - mcp_connectors:/app/shared/mcp-connectors:ro
       - /var/run/docker.sock:/var/run/docker.sock
 
+  # The quickstart's tool-generator, built from source. Command, depends_on, user,
+  # volumes and the rest of the environment are the base's: this block changes the
+  # image, and restates the one variable its S2S gate fails closed without, so a
+  # file that builds this service also says how it runs it.
   tool-generator:
-    # Build the moat-free lifecycle image instead of pulling the mono generation image.
     build:
       context: ./llm-service
-      dockerfile: Dockerfile.oss
+      dockerfile: Dockerfile.community
       additional_contexts:
         # THIRD_PARTY_NOTICES.md for `COPY --from=legal` (a repo-root file this context cannot reach)
         legal: .
-    image: rsync-ai/connector-lifecycle:local
-    container_name: rsync-ai-connector-lifecycle
-    restart: unless-stopped
-    # Replace the base's llm-service dependency entirely: the OSS stack has no llm-service,
-    # and the lifecycle service waits for the connector volume to be seeded so /v1/deploy can
-    # resolve connectors on disk. Also gate on the connector-deployer (SEC-H-02): the
-    # lifecycle service delegates JIT build/run to it and never touches the socket itself.
-    depends_on: !override
-      connector-seed:
-        condition: service_completed_successfully
-      connector-deployer:
-        condition: service_started
+    image: rsync-ai/llm-service-oss:local
     environment:
-      PORT: 5010
-      TOOLS_DIR: /app/shared/mcp-connectors
-      # Managed mode: the deployer builds user MCP images + starts containers when the
-      # orchestrator's preflight calls /v1/deploy. Set false to manage MCP containers via
-      # a separate stack.
-      RSYNC_MANAGED_CONNECTORS: ${RSYNC_MANAGED_CONNECTORS:-true}
-      DOCKER_NETWORK: rsync-ai-mcp
-      # SEC-H-02: delegate JIT build/run to the connector-deployer over its internal RPC.
-      DEPLOYER_URL: http://connector-deployer:5011
-      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
-      RSYNC_EDITION: community
-      LOG_FORMAT: json
-      LOG_LEVEL: info
       ENVIRONMENT: production
-    command: ["python", "-m", "src.lifecycle.main"]
-    # SEC-H-02: runs the image's default unprivileged appuser — no root, no
-    # docker.sock. The connector-deployer is the sole trusted socket holder.
-    networks:
-      - default
-      - rsync-ai-mcp
-    volumes:
-      - mcp_connectors:/app/shared/mcp-connectors

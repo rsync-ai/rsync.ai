@@ -393,7 +393,7 @@ spec:
               mk "${P}pii.scan.response"
               echo "Kafka topics ready"
           resources:
-            requests: { cpu: 100m, memory: 256Mi }
+            requests: { cpu: 50m, memory: 256Mi }
             limits: { memory: 512Mi }
           {{- if include "rsync-ai.kafka.hasTLSFiles" . }}
           volumeMounts:

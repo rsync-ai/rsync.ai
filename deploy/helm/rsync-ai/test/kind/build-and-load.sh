@@ -67,8 +67,8 @@ ALL_IMAGES=(
   # found by censusing a default render against this list rather than by eye.
   # test_every_default_rendered_image_is_buildable_here keeps them in step.
   "mcp-sample-data|./shared/mcp-connectors/public/sample-data/versions/v1.0.0|shared/mcp-connectors/public/sample-data/versions/v1.0.0/Dockerfile|--build-context shared=@ROOT@/shared/mcp-connectors/public"
-  # The generation tier. Two images, not one, and both are allowlist builds that
-  # omit the connector-generation moat (llm-service/oss-strip-list.txt).
+  # The generation tier. Two images, not one: llm-service-oss for llm-service
+  # and planner, connector-lifecycle for tool-generator.
   # generation.enabled now DEFAULTS TO TRUE in values.yaml, so a plain
   # `helm install` on kind sits in ErrImagePull without these two -- they are
   # part of `all`, not an extra.

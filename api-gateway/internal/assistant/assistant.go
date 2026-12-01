@@ -37,7 +37,8 @@ func knownEntry(entry string) bool {
 
 // Tools is the agent gateway as the loop uses it.
 type Tools interface {
-	ToolSpecs() []agentgw.ToolSpec
+	// ToolSpecs lists the tools offered on this install, for a question with ctx.
+	ToolSpecs(ctx context.Context) []agentgw.ToolSpec
 	// Run runs one tool as the signed-in user. Its ResourceID is what a
 	// successful call named or made, such as the plan plan_pipeline stored.
 	Run(c *gin.Context, name string, arguments json.RawMessage) agentgw.Result

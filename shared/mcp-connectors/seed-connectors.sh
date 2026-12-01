@@ -15,6 +15,11 @@
 #   * anything the release does not ship is kept -- generated connectors, and a
 #     generated version of a shipped connector (though latest.json goes back to
 #     the shipped version);
+#   * oauth/providers.json is the one shipped file a service writes: the AI
+#     connector generator registers each OAuth connector it builds there. A copy
+#     that changed since this script last laid one down is kept as it is (the
+#     release's copy is not applied, and the log says so); an untouched copy
+#     takes the release's;
 #   * the tree goes to CONNECTOR_OWNER (tool-generator's uid, the one writer) and
 #     stays readable by every other uid that mounts it.
 # The stamp is written last, so a run that dies part-way is redone next boot.
@@ -43,7 +48,31 @@ fi
 		rm -rf "$TARGET/$versions/$(basename "$shipped")"
 	done
 done
+# oauth/providers.json (see the header). REGISTRY_STAMP holds the hash of the
+# copy this script last laid down; it moves only when the release's copy is applied.
+REGISTRY=oauth/providers.json
+REGISTRY_STAMP="$TARGET/.rsync-oauth-registry-seed"
+kept=
+if [ -f "$TARGET/$REGISTRY" ] && [ -f "$SEED/$REGISTRY" ]; then
+	# shellcheck disable=SC2086 # HASH is a command with its arguments
+	now=$($HASH <"$TARGET/$REGISTRY" | cut -d ' ' -f 1)
+	if [ "$now" != "$(cat "$REGISTRY_STAMP" 2>/dev/null || true)" ]; then
+		kept=$(mktemp)
+		cp "$TARGET/$REGISTRY" "$kept"
+	fi
+fi
+
 cp -a "$SEED/." "$TARGET/"
+
+if [ -n "$kept" ]; then
+	cat "$kept" >"$TARGET/$REGISTRY"
+	rm -f "$kept"
+	echo "kept oauth/providers.json: it holds OAuth registrations made on this install, so this release's copy was not applied"
+elif [ -f "$SEED/$REGISTRY" ]; then
+	# shellcheck disable=SC2086
+	$HASH <"$TARGET/$REGISTRY" | cut -d ' ' -f 1 >"$REGISTRY_STAMP"
+	chmod 644 "$REGISTRY_STAMP"
+fi
 
 if [ -n "$OWNER" ]; then
 	chown -R "$OWNER" "$TARGET"

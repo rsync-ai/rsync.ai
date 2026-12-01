@@ -135,7 +135,7 @@ describe("workspace settings — General", () => {
   it("each setting is a row: its name and what it does on the left, the control on the right", async () => {
     await openGeneral()
     const input = screen.getByLabelText("Workspace name")
-    const hint = screen.getByText("Shown in the workspace switcher at the top of every page.")
+    const hint = screen.getByText("Shown at the top of every page.")
     expect(input.getAttribute("aria-describedby")).toBe(hint.id)
 
     const row = (label: string) => screen.getByText(label, { selector: "label, p" }).closest(".grid") as HTMLElement

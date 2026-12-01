@@ -57,6 +57,7 @@ Security:
 Redis:
 - `REDIS_HOST`, `REDIS_PORT`, `REDIS_DB`
 - `CORRELATION_CLAIM_TTL`
+- `CORRELATION_FALLBACK_POLL_INTERVAL` (default `5s`): how often each worker polls for requests when no wake-up arrives on `agent:request:new`. The temporal-adapter publishes one per request; an adapter older than that only reaches workers on this poll.
 
 Observability:
 - `OTEL_*`

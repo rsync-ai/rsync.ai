@@ -11,3 +11,7 @@ src/agents/tool_generator/tests/
 # The planner's unit tests sit next to the modules they test; CI runs them from the
 # checkout (ci.yml), so the image never needs them.
 src/agents/planner/test_*.py
+# Learned-API data a locally run generator writes (utils/vendor_registry.py,
+# LEARNED_APIS_JSONL). COPY src/ would bake it into the published image; the leak
+# proof (scripts/oss-leak-proof-test.sh, check B) asserts this directory is absent.
+src/agents/tool_generator/data/

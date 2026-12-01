@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"api-gateway/internal/db"
@@ -189,7 +190,7 @@ func startConnectorGeneration(ctx context.Context, caller generationCaller, in G
 	}
 	if !caps.GenerateFromURL {
 		return nil, refuse("upload_spec_required", http.StatusConflict,
-			"This edition generates connectors from an uploaded spec only. Upload it at /connectors/generate.")
+			"This install generates connectors from an uploaded spec only. Upload it at /connectors/generate.")
 	}
 	if !caps.CatalogShared {
 		return nil, refuse("private_catalog", http.StatusConflict,
@@ -353,6 +354,49 @@ func probeGenerator(ctx context.Context) (generatorCaps, error) {
 		caps.CatalogShared = *body.CatalogShared
 	}
 	return caps, nil
+}
+
+// GeneratorTakesURLs reports whether the generator installed here can do what
+// generate_connector asks of it: build a connector from a URL into the catalog
+// every service reads. The spec-only lifecycle service (src.lifecycle.main, the
+// Helm chart's tool-generator) takes an uploaded spec only (its /health says
+// generate_from_url false), and the chart's catalog is not shared (catalog_shared
+// false), so there the agent gateway leaves generate_connector out of the tool
+// lists instead of offering a tool whose every call is refused with
+// upload_spec_required. The call path keeps
+// that refusal: this only decides what is listed.
+//
+// A generator that does not answer counts as able. It may still be starting,
+// and a call to it is refused with generator_unavailable, which says to retry;
+// hiding the tool would say it does not exist. One answer is trusted for a
+// minute, and a failed probe for 10 seconds, because the lists are read on every
+// tools/list and every Ask question and the probe can take generatorProbeTimeout.
+func GeneratorTakesURLs(ctx context.Context) bool {
+	base := toolGeneratorBaseURL()
+	generatorURLs.Lock()
+	defer generatorURLs.Unlock()
+	if generatorURLs.base == base && time.Now().Before(generatorURLs.until) {
+		return generatorURLs.takes
+	}
+	takes, ttl := true, generatorURLsProbeFailedTTL
+	if caps, err := probeGenerator(ctx); err == nil {
+		takes, ttl = caps.GenerateFromURL && caps.CatalogShared, generatorURLsTTL
+	}
+	generatorURLs.base, generatorURLs.takes, generatorURLs.until = base, takes, time.Now().Add(ttl)
+	return takes
+}
+
+const (
+	generatorURLsTTL            = time.Minute
+	generatorURLsProbeFailedTTL = 10 * time.Second
+)
+
+// generatorURLs is GeneratorTakesURLs' last answer, for the generator at base.
+var generatorURLs struct {
+	sync.Mutex
+	base  string
+	takes bool
+	until time.Time
 }
 
 // staleGenerationSQL fails every run still 'running' after generationStaleAfter:

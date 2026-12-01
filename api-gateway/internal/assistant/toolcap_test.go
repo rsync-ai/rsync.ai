@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"regexp"
@@ -95,5 +96,5 @@ func realToolSpecs(t *testing.T) []agentgw.ToolSpec {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return gw.ToolSpecs()
+	return gw.ToolSpecs(context.Background())
 }

@@ -143,11 +143,10 @@ def test_internal_components_are_the_only_exemptions(internal):
 def test_the_go_allowlist_parser_works_on_this_tree(gen):
     """The fallback path, exercised on BOTH trees -- including the one that uses it.
 
-    `capability_rules.yaml` is stripped by llm-service/oss-strip-list.txt while
-    `scripts/generate_connector_reference.py` ships and is advertised at
-    docs/connectors/reference.md, so on the public tree the Go map is the ONLY copy
-    of this policy and `load_cdc_allowlist()` parses it. A fallback that only runs
-    where it is never needed is not a fallback.
+    `load_cdc_allowlist()` parses the Go map when `capability_rules.yaml` is absent.
+    Until v0.3.0 that was the whole public tree, which stripped the YAML with the
+    rest of the generator; it ships now, so the fallback is exercised here directly.
+    A fallback that is never run is not a fallback.
     """
     names = gen._allowlist_from_go()
     assert "postgresql" in names and "mysql" in names, sorted(names)
@@ -166,7 +165,7 @@ def test_go_and_yaml_cdc_allowlists_are_in_lockstep(gen):
         # pass having checked nothing. Lockstep between two files is an invariant
         # of the tree that HAS two files. The parser itself is covered above.
         pytest.skip(
-            f"{gen.CAPABILITY_RULES.name} is absent (llm-service/oss-strip-list.txt); "
+            f"{gen.CAPABILITY_RULES.name} is absent; "
             "tools.go is the only copy of the CDC allowlist in this tree"
         )
     src = TOOLS_GO.read_text()

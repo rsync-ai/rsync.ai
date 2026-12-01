@@ -372,8 +372,8 @@ llm:
   - '.env.staging.example'
   - 'frontend/src/lib/api/discovery.ts'
   # NO `docs/**` and NO `*.md` here, on purpose. They were here so that guards
-  # whose subject is markdown (test_doc_links_into_the_moat_are_delinked.py,
-  # test_no_doc_promises_a_silent_gateway_db_failure.py, and three enrolled in
+  # whose subject is markdown (test_no_doc_promises_a_silent_gateway_db_failure.py,
+  # the since-retired test_doc_links_into_the_moat_are_delinked.py, and three enrolled in
   # test_ci_filter_covers_every_guard_subject.py) ran on a docs-only PR. But every
   # PR writes a docs/capabilities.d/ drop-in, so those two globs matched EVERY PR
   # and ran this ~11,400-test job (316 s on frontend-only #1255) and the OSS image
@@ -568,9 +568,9 @@ datapath:
   - 'shared/internal/infra/kafka-connect/**'
   - 'shared/mcp-connectors/public/postgresql/**'
   - 'shared/mcp-connectors/public/database/mysql/**'
-  # templates/ SHIPS publicly now -- it was promoted out of
-  # oss-strip-list.txt with the rest of the deterministic renderer, so it
-  # is the connector source a self-hosted user's scaffolder renders from.
+  # templates/ SHIPS publicly -- the deterministic renderer did first, and
+  # since v0.3.0 the whole AI connector generator does -- so it is the
+  # connector source a self-hosted user's scaffolder renders from.
   # This glob is still a no-op in the public repo, but for a different
   # reason than security-audit-results/** above: the split drops the whole
   # data-pipeline-smoke job, so nothing there reads this filter output.
@@ -679,8 +679,9 @@ kafkasec_compose:
   - '.github/workflows/ci.yml'
 # Everything the oss-leak-proof job's script can see. It builds
 # Dockerfile.community and Dockerfile.oss with llm-service/ as the build
-# context, and reads only oss-strip-list.txt and the moat sources, which are
-# all inside it. So no other path can change what it proves. It was gated on
+# context, and reads only `git ls-files llm-service/src` (the config set the
+# community image must carry), which is inside it too. So no other path can
+# change what it proves. It was gated on
 # `llm`, whose guard subjects span docs, compose, Go and the chart: over PRs
 # #1214-#1253 it rebuilt both images on 34, and 11 of those changed nothing
 # the script can see.

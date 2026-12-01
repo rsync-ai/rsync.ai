@@ -166,7 +166,8 @@ jobs:
           # test_selfhost_doc_boundary_holds.py is half markdown and half code:
           # the two connector guides, the self-host boundary doc, CAPABILITIES.md
           # and every file delink-docs.sh rewrites on one side; routes.py,
-          # oss-strip-list.txt and docker-compose.prod.yml on the other. A
+          # docker-compose.quickstart.yml, the chart's generation.yaml and
+          # docker-compose.prod.yml on the other. A
           # docs-only PR can make its claims false and so can a code-only one,
           # so it needs a workflow filtered in neither direction -- this one.
           #
@@ -249,7 +250,6 @@ jobs:
             tests/test_capabilities_drops_are_foldable.py \
             tests/test_no_public_file_references_the_enterprise_tree.py \
             tests/test_enterprise_images_cannot_overwrite_a_public_one.py \
-            tests/test_doc_links_into_the_moat_are_delinked.py \
             tests/test_no_doc_promises_a_silent_gateway_db_failure.py \
             tests/test_chart_ships_no_developer_scaffolding.py \
             tests/test_published_image_platforms_match_the_docs.py \

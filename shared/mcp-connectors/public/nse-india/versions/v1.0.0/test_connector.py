@@ -558,6 +558,36 @@ def test_refuses_a_redirect_to_another_host():
     assert ARCHIVE.hits_for(_bhavcopy_path(THU)) == 1
 
 
+def test_follows_nse_own_move_to_nseindia_in_and_no_other_host():
+    # NSE answers www.nseindia.com/api/... with a 301 to www.nseindia.in (seen
+    # 2026-11-26). That one hop is followed, with the same plain headers; every
+    # other cross-host hop is still refused.
+    handler = connector._SameHostRedirect()
+
+    def hop(old, new):
+        req = urllib.request.Request(old, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        return handler.redirect_request(req, None, 301, "Moved Permanently", {}, new)
+
+    moved = hop("https://www.nseindia.com/api/fiidiiTradeReact", "https://www.nseindia.in/api/fiidiiTradeReact")
+    assert moved.full_url == "https://www.nseindia.in/api/fiidiiTradeReact"
+    assert moved.get_header("User-agent") == USER_AGENT and not moved.has_header("Cookie")
+
+    for old, new in [
+        ("https://www.nseindia.com/api/x", "http://www.nseindia.in/api/x"),  # no downgrade to http
+        ("https://www.nseindia.com/api/x", "https://www.nseindia.in:8443/api/x"),  # no other port
+        ("https://www.nseindia.in/api/x", "https://www.nseindia.com/api/x"),  # one direction only
+        ("https://www.nseindia.in/api/x", "https://example.invalid/x"),  # no onward hop
+        ("https://www.nseindia.com/api/x", "https://nseindia.in.example.invalid/x"),  # exact host only
+        ("https://nsearchives.nseindia.com/x.zip", "https://www.nseindia.in/x.zip"),  # archive host stays strict
+    ]:
+        try:
+            hop(old, new)
+        except connector._SourceError as e:
+            assert "refused a redirect" in str(e)
+        else:
+            raise AssertionError(f"followed a redirect from {old} to {new}")
+
+
 def test_follows_a_redirect_on_the_same_host():
     srv = server()
     ARCHIVE.routes[_bhavcopy_path(THU)] = [(302, b"", {"Location": ARCHIVE.url + "/moved/thu.zip"})]

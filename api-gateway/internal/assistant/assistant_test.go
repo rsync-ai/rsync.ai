@@ -102,7 +102,7 @@ type fakeTools struct {
 	specs []agentgw.ToolSpec
 }
 
-func (f *fakeTools) ToolSpecs() []agentgw.ToolSpec {
+func (f *fakeTools) ToolSpecs(context.Context) []agentgw.ToolSpec {
 	if f.specs != nil {
 		return f.specs
 	}

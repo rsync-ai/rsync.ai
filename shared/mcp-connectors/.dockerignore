@@ -32,7 +32,8 @@
 **/*.md
 **/.DS_Store
 
-# The generation moat is already excluded by Dockerfile.seed's allowlist COPY;
-# listed here too so a future COPY . never silently reintroduces it.
+# Generation tooling nothing reads at runtime; Dockerfile.seed's allowlist COPY
+# already leaves it out, and listing it here keeps a future COPY . from baking it.
+# (oauth/ is NOT listed: the gateway and the generator read it -- see
+# tests/test_seed_ships_what_services_read.py.)
 generators/
-oauth/

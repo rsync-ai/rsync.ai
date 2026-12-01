@@ -60,15 +60,13 @@ WORKFLOW = os.path.join(REPO_ROOT, ".github", "workflows", "docker-publish.yml")
 CHART_VALUES = os.path.join(REPO_ROOT, "deploy", "helm", "rsync-ai", "values.yaml")
 
 # Empty on purpose, and kept rather than deleted: it is the two-directional pin
-# below. `llm-service` used to live here -- its build context carries the
-# connector-generation moat (vendor_apis.yaml, auth_rules.yaml,
-# capability_rules.yaml, learned_apis.jsonl), so publishing it would bake that
-# into a pullable artifact irreversibly, and the quickstart pointed three
-# services at it anyway. That was KI-QUICKSTART-PULLS-AN-IMAGE-THAT-IS-NEVER-
-# PUBLISHED. It is closed by the two allowlist images the workflow now builds --
+# below. `llm-service` used to live here -- the hosted build (./Dockerfile),
+# which the workflow does not publish, and the quickstart pointed three services
+# at it anyway. That was KI-QUICKSTART-PULLS-AN-IMAGE-THAT-IS-NEVER-PUBLISHED.
+# It is closed by the two images the workflow now builds --
 # `llm-service-oss` (Dockerfile.community) and `connector-lifecycle`
-# (Dockerfile.oss) -- whose stripped set is llm-service/oss-strip-list.txt and
-# whose boundary is enforced by tests/test_oss_image_boundary.py.
+# (Dockerfile.oss), whose contents tests/test_oss_image_boundary.py enforces.
+# (Until v0.3.0 both also withheld the generator, by llm-service/oss-strip-list.txt.)
 #
 # Adding a name back here is not a fix. An entry means "we ship a way to pull an
 # image we never publish", which is the bug this file exists to catch; the fix is

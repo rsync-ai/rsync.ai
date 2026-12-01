@@ -89,6 +89,7 @@ with fresh secrets and empty volumes.
 | `RSYNC_STORAGE_CLASS` | cluster default | Required only when the cluster has no default |
 | `RSYNC_IMAGE_REGISTRY`, `RSYNC_IMAGE_TAG`, `RSYNC_IMAGE_PULL_SECRET` | `ghcr.io/rsync-ai`, chart version, none | Mirror or private registry |
 | `RSYNC_KUBE_CONTEXT` | current context | Target a specific cluster |
+| `RSYNC_SIZE` | `auto` | `small`, `medium`, `large` or `custom`: memory limits, JVM heaps, Redis and Postgres pool sizes for the cluster (see **Server size** below) |
 | `RSYNC_EXTRA_VALUES` | — | A Helm values file layered on top — external Postgres/Kafka, Workload Identity, limits |
 
 Any setting can also go on the `bash` side of the pipe
@@ -108,27 +109,32 @@ if the installer does give up it names the registry as the cause. Re-run it: lay
 pulled are cached. On a network that keeps doing this, mirror the images and set
 `RSYNC_IMAGE_REGISTRY`.
 
-**Sizing.** The default install requests about **8.8 GiB of memory and 3.7 CPU**
-(requests, not usage — what the scheduler must reserve, not what the pods burn).
+**Sizing.** The default install requests about **5.2 GiB of memory and 1.1 CPU**
+(requests, not usage — what the scheduler must reserve, not what the pods burn), so it
+fits one 4 vCPU / 16 GB node; a 2 vCPU / 8 GB node gets the tight rung below.
 Before installing, the installer sums the nodes' allocatable, subtracts what every
 other pod already requests, and if the default does not fit it steps down rather
 than leaving pods `Pending`:
 
 | rung | what it gives up | asks for |
 |---|---|---|
-| default | — | ~8.8 GiB / 3.7 CPU |
-| lean | the connectors and demo you did **not** choose (`RSYNC_CONNECTORS` / `RSYNC_DEMO` are never overridden) | ~8.4 GiB / 3.5 CPU |
-| tight | one of the two api-gateway replicas and one of the two frontend replicas, and a smaller CPU *request* for the orchestrator | ~7.8 GiB / 3.0 CPU |
+| default | — | ~5.2 GiB / 1.1 CPU |
+| lean | the connectors and demo you did **not** choose (`RSYNC_CONNECTORS` / `RSYNC_DEMO` are never overridden) | ~4.9 GiB / 1.1 CPU |
+| tight | one of the two api-gateway replicas and one of the two frontend replicas, and a smaller CPU *request* for the orchestrator | ~4.6 GiB / 0.9 CPU |
 
 Below the last rung it warns and installs anyway, because a cluster autoscaler may
 add the node while `helm` waits.
 
-**CPU is what runs out first, and a single 4-vCPU node is not enough for the default.**
-A GKE `e2-standard-4` has 3920m allocatable and its kube-system DaemonSets take
-several hundred more, leaving ~3.4 CPU — less than the 3.7 the default asks for, and
-less than the 3.5 the lean set asks for, because the whole connector fleet is only
-worth 250m. That is what the tight rung exists for. Memory is not the constraint on
-that node: 16 GiB leaves ~13.3 allocatable against the 7.8 the tight rung needs.
+**A 2 vCPU / 8 GB node gets the tight rung.** A real one-node GKE `e2-standard-2`
+has 1930m / 6025 MiB allocatable, and GKE's own 17 pods (kube-system, gke-managed-cim,
+gmp-system) request 628m / 1223 MiB of it, leaving 1302m / 4802 MiB. Memory runs out
+first: the lean set misses by ~190 MiB, and dropping more connectors cannot close that
+(each asks 80 MiB). The tight rung fits, and `RSYNC_SIZE=auto` sizes such an install
+`small`. On that node the CDC smoke test passed and a `helm upgrade` left no pod
+`Pending`. An `e2-standard-4` holds the full default with room for the extra pod and
+the hook Job an upgrade starts. On a node whose own add-ons ask for more CPU than GKE's,
+CPU runs out first instead, and connectors barely help there (the whole fleet is worth
+50m); the tight rung covers that too.
 
 Nothing here is written to the `.env` — it is a fit to *this* cluster, so the next run
 on a bigger one installs the full default again. The tight rung lowers a CPU **request**,
@@ -138,6 +144,28 @@ a node is being replaced — worth it on a one-node cluster, which has no such s
 anyway. To choose for yourself instead: `RSYNC_CONNECTORS=postgresql` and
 `RSYNC_DEMO=false`, or set your own numbers in `RSYNC_EXTRA_VALUES`, which is layered
 last and wins over all of this.
+
+**Server size.** The rungs decide what the scheduler is asked for; `RSYNC_SIZE` decides
+how far each pod may grow: memory **limits**, the Kafka and Kafka Connect heaps, Redis
+`maxmemory`, each service's Postgres pool, Postgres `max_connections` (100, 120, 200)
+and (large only) `shared_buffers`. A size never changes a request, so the fit above
+holds at every size. The one exception is `small`, which also takes the single-replica
+rung.
+
+| `RSYNC_SIZE` | When `auto` picks it | What changes from the chart's own values |
+|---|---|---|
+| `small` | the cluster needed the tight rung | orchestrator limit 1Gi, smaller pool caps, Postgres at 100 connections, one api-gateway and one frontend replica; heaps as medium |
+| `medium` | anything else, and `--render-only` | nothing: the chart's `values.yaml` |
+| `large` | the default fits with ≥24 GiB and ≥6 CPU still free, on nodes of ≥12 GiB | orchestrator 4Gi, Postgres 2Gi at 200 connections, Redis 1536Mi, Kafka 2Gi, Connect 3Gi, larger heaps and pools. **Not yet measured on such a cluster.** |
+| `custom` | never | nothing is written; set your own values in `RSYNC_EXTRA_VALUES` |
+
+The orchestrator's limit is also what it reads to decide how many tables a run copies
+at once: 1Gi gives 2, 2Gi gives 5, 4Gi gives 10 (`orchestrator.tableConcurrency` in
+`RSYNC_EXTRA_VALUES` pins it regardless of size). The installer
+writes the size's values to `size.generated.yaml` next to the `.env`, layered after
+`values.generated.yaml` and before `RSYNC_EXTRA_VALUES`, so your own file still wins.
+Like the rung, an `auto` size is not written to the `.env`: the next run on a different
+cluster picks again. To keep one, set `RSYNC_SIZE` in the `.env`.
 
 ### With `helm` directly
 

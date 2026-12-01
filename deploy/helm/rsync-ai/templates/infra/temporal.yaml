@@ -166,6 +166,17 @@ spec:
               value: {{ .Values.postgresql.external.tls.serverName | default (include "rsync-ai.postgres.host" .) | quote }}
             - name: SQL_TLS_DISABLE_HOST_VERIFICATION
               value: {{ include "rsync-ai.postgres.tlsDisableHostVerification" . | quote }}
+            # Pool caps per role per datastore; values.yaml temporal.sqlPool has
+            # the arithmetic. Unset, auto-setup's 20 and 10 alone exceed the
+            # default max_connections of the Postgres this shares.
+            - name: SQL_MAX_CONNS
+              value: {{ .Values.temporal.sqlPool.maxConns | int | quote }}
+            - name: SQL_MAX_IDLE_CONNS
+              value: {{ .Values.temporal.sqlPool.maxIdleConns | int | quote }}
+            - name: SQL_VIS_MAX_CONNS
+              value: {{ .Values.temporal.sqlPool.visibilityMaxConns | int | quote }}
+            - name: SQL_VIS_MAX_IDLE_CONNS
+              value: {{ .Values.temporal.sqlPool.visibilityMaxIdleConns | int | quote }}
             - name: DYNAMIC_CONFIG_FILE_PATH
               value: "config/dynamicconfig/development-sql.yaml"
           ports:

@@ -168,7 +168,7 @@ export function WorkspaceGeneralSettings({
           {/* No "Your role" row: the role badge beside the page title shows it,
               so this tab printed it a second time (#56). */}
           <SettingRows>
-            <SettingRow label="Workspace name" htmlFor="ws-name" hint="Shown in the workspace switcher at the top of every page.">
+            <SettingRow label="Workspace name" htmlFor="ws-name" hint="Shown at the top of every page.">
               <div className="flex items-center gap-2">
                 <Input
                   id="ws-name"

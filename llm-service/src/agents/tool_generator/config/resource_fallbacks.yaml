@@ -1,0 +1,143 @@
+# Resource Fallback Configuration
+#
+# Provides safe default resources when Context7 documentation is insufficient.
+# Organized by API category for fail-safe resource generation.
+#
+# VERSION: 1.0.0
+
+# Tier 1: API-specific allowlists (top APIs only)
+api_specific_allowlists:
+  stripe:
+    - name: charges
+      endpoint: /v1/charges
+      id_field: id
+    - name: customers
+      endpoint: /v1/customers
+      id_field: id
+    - name: invoices
+      endpoint: /v1/invoices
+      id_field: id
+  
+  github:
+    - name: repositories
+      endpoint: /repos
+      id_field: id
+    - name: issues
+      endpoint: /repos/{owner}/{repo}/issues
+      id_field: number
+  
+  salesforce:
+    - name: accounts
+      endpoint: /services/data/vXX.0/sobjects/Account
+      id_field: Id
+    - name: contacts
+      endpoint: /services/data/vXX.0/sobjects/Contact
+      id_field: Id
+
+# Tier 2: Category defaults (safe generic patterns)
+category_defaults:
+  crm:
+    - name: contacts
+      endpoint: /contacts
+      id_field: id
+    - name: accounts
+      endpoint: /accounts
+      id_field: id
+    - name: deals
+      endpoint: /deals
+      id_field: id
+    - name: leads
+      endpoint: /leads
+      id_field: id
+  
+  ecommerce:
+    - name: products
+      endpoint: /products
+      id_field: id
+    - name: orders
+      endpoint: /orders
+      id_field: id
+    - name: customers
+      endpoint: /customers
+      id_field: id
+  
+  payments:
+    - name: transactions
+      endpoint: /transactions
+      id_field: id
+    - name: customers
+      endpoint: /customers
+      id_field: id
+    - name: invoices
+      endpoint: /invoices
+      id_field: id
+  
+  project_management:
+    - name: projects
+      endpoint: /projects
+      id_field: id
+    - name: tasks
+      endpoint: /tasks
+      id_field: id
+    - name: users
+      endpoint: /users
+      id_field: id
+  
+  marketing:
+    - name: campaigns
+      endpoint: /campaigns
+      id_field: id
+    - name: lists
+      endpoint: /lists
+      id_field: id
+    - name: subscribers
+      endpoint: /subscribers
+      id_field: id
+  
+  support:
+    - name: tickets
+      endpoint: /tickets
+      id_field: id
+    - name: users
+      endpoint: /users
+      id_field: id
+    - name: agents
+      endpoint: /agents
+      id_field: id
+  
+  devtools:
+    - name: repositories
+      endpoint: /repos
+      id_field: id
+    - name: projects
+      endpoint: /projects
+      id_field: id
+    - name: issues
+      endpoint: /issues
+      id_field: id
+  
+  analytics:
+    - name: reports
+      endpoint: /reports
+      id_field: id
+    - name: metrics
+      endpoint: /metrics
+      id_field: id
+    - name: events
+      endpoint: /events
+      id_field: id
+  
+  storage:
+    - name: files
+      endpoint: /files
+      id_field: id
+    - name: folders
+      endpoint: /folders
+      id_field: id
+    - name: buckets
+      endpoint: /buckets
+      id_field: id
+
+# Tier 3: Generic patterns (last resort; usually empty to prefer fail-closed)
+generic_patterns: []
+

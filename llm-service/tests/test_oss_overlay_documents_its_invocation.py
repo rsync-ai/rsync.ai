@@ -39,7 +39,8 @@ OVERLAY = "docker-compose.oss.yml"
 class _ComposeLoader(yaml.SafeLoader):
     """Compose's `!override` merge tag is not standard YAML.
 
-    `docker-compose.oss.yml` uses it on `tool-generator.depends_on`.
+    `docker-compose.oss.yml` has used it (on `tool-generator.depends_on`) and
+    may again.
     `yaml.safe_load` raises ConstructorError on it, so a guard that wrapped the
     parse in try/except would skip its own subject and still report green.
     `test_the_overlay_actually_parsed` below pins that it does not.

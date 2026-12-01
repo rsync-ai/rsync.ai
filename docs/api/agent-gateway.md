@@ -165,9 +165,9 @@ It is refused, with a message the agent can pass on, when:
 - the name is not lowercase kebab-case, is a built-in connector, or already exists;
 - the URL is not https, carries a user name or password, or names an IP address or a
   private host;
-- the generator is down, generates from an uploaded spec only (the community
-  edition), or runs where a generated connector cannot be kept (each service reads
-  its own catalog from the release image);
+- the generator is down, generates from an uploaded spec only (the Helm chart's
+  spec-only lifecycle service), or runs where a generated connector cannot be kept
+  (each service reads its own catalog from the release image);
 - the workspace already has 2 runs going or has started 10 in the last hour, or
   another run is generating the same name.
 

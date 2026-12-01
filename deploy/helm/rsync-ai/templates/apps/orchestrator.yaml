@@ -67,6 +67,7 @@ spec:
           env:
             {{- include "rsync-ai.commonEnv" . | nindent 12 }}
             {{- include "rsync-ai.postgresEnv" . | nindent 12 }}
+            {{- include "rsync-ai.dbPoolEnv" (dict "pool" .Values.orchestrator.dbPool "prefix" "DB") | nindent 12 }}
             {{- include "rsync-ai.redisEnv" . | nindent 12 }}
             {{- include "rsync-ai.cryptoEnv" . | nindent 12 }}
             {{- include "rsync-ai.kafkaEnv" . | nindent 12 }}

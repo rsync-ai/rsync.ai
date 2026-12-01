@@ -81,6 +81,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState(false)
+  // The last selection this provider saw (or wrote) — see the change listener below.
+  const lastIdRef = useRef<string | null>(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -100,7 +102,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const resolved = resolveActive(list, saved)
       const nextId = resolved?.id ?? null
       setActiveId(nextId)
-      if (nextId !== saved) setActiveWorkspaceId(nextId)
+      if (nextId !== saved) {
+        // Our own write fires the change event; recording it first keeps the
+        // listener from fetching this same list a second time.
+        lastIdRef.current = nextId
+        setActiveWorkspaceId(nextId)
+      }
     } catch {
       setError(true)
     } finally {
@@ -112,29 +119,23 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     void refresh()
   }, [refresh])
 
-  // Mirror the latest list into a ref so the change-listener below can consult it
-  // without re-subscribing on every list mutation.
-  const workspacesRef = useRef<WorkspaceSummary[]>([])
+  // Re-resolve the active workspace when the selection changes (header switcher,
+  // delete re-point, or another tab), and refetch the list each time: the change
+  // may come from a create (an id not listed yet — the stale-pin bug) or a delete
+  // in another tab (an entry that must drop out of the switcher). The list is
+  // user-scoped and small. No loop: refresh() only writes the selection back when
+  // the resolved id differs from the stored one, and records that write first.
   useEffect(() => {
-    workspacesRef.current = workspaces
-  }, [workspaces])
-
-  // Re-resolve the active workspace when the selection changes in place (header
-  // switcher, delete re-point, or another tab) — no refetch needed for a pure switch.
-  // But if the newly-selected id isn't in our current list, it was just created (or
-  // added elsewhere): refetch so the settings hub and role gates resolve against the
-  // real workspace instead of silently falling back to list[0] (the stale-pin bug).
-  useEffect(
-    () =>
-      onActiveWorkspaceChange(() => {
-        const nextId = getActiveWorkspaceId()
-        setActiveId(nextId)
-        if (nextId && !workspacesRef.current.some((w) => w.id === nextId)) {
-          void refresh()
-        }
-      }),
-    [refresh],
-  )
+    lastIdRef.current = getActiveWorkspaceId()
+    return onActiveWorkspaceChange(() => {
+      const nextId = getActiveWorkspaceId()
+      setActiveId(nextId)
+      // Re-picking the current workspace also fires the event; nothing changed.
+      if (nextId === lastIdRef.current) return
+      lastIdRef.current = nextId
+      void refresh()
+    })
+  }, [refresh])
 
   const activeWorkspace = useMemo(() => resolveActive(workspaces, activeId), [workspaces, activeId])
   const role = activeWorkspace?.role ?? ""

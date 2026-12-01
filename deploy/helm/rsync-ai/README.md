@@ -374,13 +374,18 @@ connection in a surviving external database.
   the mechanism as unimplemented, the Kafka Connect image ships no
   `aws-msk-iam-auth` jar, and this chart has no `kafka.external.awsRegion`
   knob. Use `SCRAM-SHA-512`, which MSK supports via Secrets Manager.
-- **Connector generation (NL → new connector)** — the generation tier now runs
-  two *published* images, `llm-service-oss` and `connector-lifecycle`, both built
-  from allowlists that omit the connector-generation package
-  (`llm-service/oss-strip-list.txt`). Everything else in the tier is present:
-  `/chat` pipeline creation, the Data Explorer, NL→SQL and the planner. What is
-  absent is generating a brand-new connector from an API spec; use the connectors
-  in `connectors.fleet`, which is the same catalog the cloud runs.
+- **Connector generation (docs URL → new connector)** — the chart's
+  `tool-generator` runs the smaller `connector-lifecycle` image
+  (`src.lifecycle.main`). It converts an uploaded OpenAPI or Swagger document,
+  but keeps nothing: each pod reads its own copy of the connector catalog, so the
+  chart sets `RSYNC_CONNECTOR_CATALOG_SHARED=false`, and there is no
+  connector-deployer, which needs the Docker socket. The AI connector generator
+  ships in `llm-service-oss` since v0.3.0, but runs on a Docker Compose install
+  only ([details](../../../docs/deployment/self-host-feature-boundary.md#connector-generation-on-a-self-hosted-stack)).
+  Everything else in the tier is present: `/chat` pipeline creation, the Data
+  Explorer, NL→SQL and the planner. For connectors, use `connectors.fleet`, the
+  same catalog the cloud runs, or write one by hand
+  ([guide](../../../docs/connectors/developer-guide.md)).
 - **Floating `latest` tags** — the chart will not resolve to `latest`, by
   choice: an unpinned tag makes a rollback unreproducible. Note the old reason
   given here ("never minted for any image in this repo") expired on 2026-08-19 —

@@ -176,7 +176,7 @@ shipped connectors still work; the LLM features say `Set up an LLM first` until 
 the stack does not come up, the installer says so and exits non-zero — it does not print a
 success banner over a dead stack.
 
-> **Which code you get.** `v0.2.0`, the current release. Both halves of the install come
+> **Which code you get.** `v0.3.0`, the current release. Both halves of the install come
 > from that one tag: the compose file is fetched from `RSYNC_REF` and the images are
 > pulled at a tag derived from it, so the file and the containers it starts are the same
 > commit. Every image the default compose starts is published at that tag and pullable
@@ -220,13 +220,12 @@ That is the whole install. It generates every secret, installs the platform, the
 warehouse and a working set of connectors, waits for the release, and prints (or, on a
 terminal, opens) the two port-forwards that put the UI at `http://localhost:3000`. Edit
 `~/rsync-ai-k8s/.env` and run it again to change anything — that is also the upgrade path.
-Back that file up: it holds `ENCRYPTION_KEY`. The default install asks for about **8.8 GiB
-of memory and 3.7 CPU** in requests, and it measures what the cluster has left before it
-starts: on a smaller cluster it trims to a set that fits — first the connectors and demo
-you did not choose, then the spare api-gateway and frontend replicas — instead of leaving
-pods `Pending`. CPU is what runs out first: **a single 4-vCPU node is not enough for the
-default** (GKE's own DaemonSets leave ~3.4 of it), and what fits there is the trimmed set
-at ~3.0 CPU. Everything it accepts is listed in the
+Back that file up: it holds `ENCRYPTION_KEY`. The default install asks for about **5.2 GiB
+of memory and 1.1 CPU** in requests, so **a single 2 vCPU / 8 GB node holds it** (a GKE
+`e2-standard-2` leaves ~1.4 CPU / ~5.5 GiB after its own pods). It measures what the
+cluster has left before it starts: on a busier cluster it trims to a set that fits — first
+the connectors and demo you did not choose, then the spare api-gateway and frontend
+replicas — instead of leaving pods `Pending`. Everything it accepts is listed in the
 [Kubernetes guide](docs/deployment/kubernetes.md#one-command-recommended).
 
 Prefer to run `helm` yourself? A bare `helm install` also needs `connectors.fleet` set, or no
@@ -360,6 +359,9 @@ dive on [saved queries, models and schedules](docs/explorer/saved-queries-and-mo
 - Docker 24+ and Docker Compose v2 — or, for the Helm path, Kubernetes 1.25+ and Helm 3.8+
 - 8 GB RAM minimum, 16 GB recommended — 12 GB if you let the installer bundle an LLM,
   which it checks and warns about before starting anything
+- 2 vCPU minimum, 4 recommended — a 2 vCPU / 8 GB VM runs the full stack, CDC included
+- About 20 GB free disk: the images take about 7 GB, and the rest is room for data and logs
+  (more if you bundle an LLM — the model is several GB)
 - No API key required, and no LLM required. Bring an OpenAI key if you have one (it is
   preferred when present), choose the bundled [Ollama](docs/deployment/ollama.md) and the
   installer downloads a model for you, or choose none and add one later — the features that

@@ -129,7 +129,7 @@ own build list, and both binaries ship) -- e.g. `go.opentelemetry.io/otel` at v1
 | [github.com/golang/mock](https://github.com/golang/mock) | v1.6.0 | Apache-2.0 |
 | [github.com/golang/snappy](https://github.com/golang/snappy) | v0.0.4 | BSD-3-Clause |
 | [github.com/google/uuid](https://github.com/google/uuid) | v1.6.0 | BSD-3-Clause |
-| [github.com/gorilla/websocket](https://github.com/gorilla/websocket) | v1.5.3 | BSD-2-Clause |
+| [github.com/gorilla/websocket](https://github.com/gorilla/websocket) | v1.5.4-0.20240701034025-d67f41855da4 | BSD-2-Clause |
 | [github.com/grpc-ecosystem/go-grpc-middleware/v2](https://github.com/grpc-ecosystem/go-grpc-middleware) | v2.3.2 | Apache-2.0 |
 | [github.com/grpc-ecosystem/grpc-gateway/v2](https://github.com/grpc-ecosystem/grpc-gateway) | v2.30.0 | BSD-3-Clause |
 | [github.com/hashicorp/go-uuid](https://github.com/hashicorp/go-uuid) | v1.0.3 | MPL-2.0 |
@@ -296,7 +296,7 @@ license-checker). Notable transitive: `caniuse-lite` -- CC-BY-4.0 (attribution-o
 | `elkjs` | ^0.12.1 | EPL-2.0 (elected from `EPL-2.0 OR GPL-3.0-or-later`) |
 | `framer-motion` | ^14.9.0 | MIT |
 | [lucide-react](https://www.npmjs.com/package/lucide-react) | ^1.66.0 | ISC |
-| `next` | 16.4.3 | MIT |
+| `next` | 16.4.6 | MIT |
 | `next-themes` | ^0.4.6 | MIT |
 | `pdfkit` | 0.20.2 | MIT |
 | `react` | 19.3.1 | MIT |

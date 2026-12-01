@@ -23,7 +23,7 @@ RSYNC_REPO="${RSYNC_REPO:-rsync-ai/rsync.ai}"
 # compose half and a "last publish" pointer on the image half, so the two halves
 # advance at different rates and a curl-pipe install is not reproducible. A tag
 # takes both halves from the same commit. Pass RSYNC_REF=main to track the branch.
-RSYNC_REF="${RSYNC_REF:-v0.2.0}"
+RSYNC_REF="${RSYNC_REF:-v0.3.0}"
 # The image tag that pairs with RSYNC_REF. Both halves of an install have to name
 # the same code: the compose file is fetched from RSYNC_REF, and the images that
 # compose file starts are pulled at this tag. Left independent they drift, and did
@@ -194,6 +194,13 @@ MIN_RAM_GB_WITH_LLM=12
 # Written by check_ram so a later check can reuse the reading. 0 means "could
 # not read this platform", never "no RAM" -- see check_ram's three outcomes.
 DETECTED_RAM_GB=0
+# Server-size thresholds (detect_size), against what Docker reports: an "8 GB"
+# machine reports ~7.7 GiB and a "32 GB" one ~31.3, hence 12 GiB and 30 GiB
+# rather than round numbers. Small if EITHER is small; large only if BOTH are.
+SIZE_SMALL_MAX_CPUS=2
+SIZE_SMALL_BELOW_MEM_MIB=12288
+SIZE_LARGE_MIN_CPUS=8
+SIZE_LARGE_MIN_MEM_MIB=30720
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; BOLD='\033[1m'; NC='\033[0m'
 
@@ -1640,6 +1647,24 @@ pull_images() {
   info "Images ready"
 }
 
+# Containers that stopped without finishing their job, one indented line each.
+# A one-shot init container (minio-init, connector-seed, blob-staging-init) that
+# exited 0 has done its work and is left out: listing it under "not running"
+# made every clean install open with a warning about three healthy containers.
+stopped_containers() {
+  docker compose "${COMPOSE_ARGS[@]}" --env-file "${INSTALL_DIR}/${ENV_FILE}" \
+    ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' 2>/dev/null \
+    | awk '$2 != "running" && !($2 == "exited" && $3 == "0") { print "    " $1 " (" $2 ", exit " $3 ")" }' || true
+}
+
+# Services whose healthcheck reports $1 ("starting" or "unhealthy"), one name
+# per line. A service with no healthcheck has an empty Health and never matches.
+services_with_health() {
+  docker compose "${COMPOSE_ARGS[@]}" --env-file "${INSTALL_DIR}/${ENV_FILE}" \
+    ps --format '{{.Service}} {{.Health}}' 2>/dev/null \
+    | awk -v want="$1" '$2 == want { print $1 }' || true
+}
+
 start_stack() {
   section "Starting rsync.ai"
   # `up -d` normally returns in seconds. On the bundled-LLM path it BLOCKS until
@@ -1663,9 +1688,7 @@ start_stack() {
   # `service_started`, so a container that starts and immediately exits leaves
   # rc=0 behind. Name them now, while the exit code is still on screen.
   local dead=""
-  dead=$(docker compose "${COMPOSE_ARGS[@]}" --env-file "${INSTALL_DIR}/${ENV_FILE}" \
-    ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' 2>/dev/null \
-    | awk '$2 != "running" { print "    " $1 " (" $2 ", exit " $3 ")" }' || true)
+  dead=$(stopped_containers)
   if [[ -n "$dead" ]]; then
     warn "These containers are not running:"
     printf '%s\n' "$dead" >&2
@@ -1741,10 +1764,41 @@ wait_healthy() {
     sleep 3
   done
   echo ""
+
+  # A ready gateway is not the whole stack. kafka-connect (CDC) has a 60-second
+  # start period and a 30-second check interval, so on a fresh install it is
+  # still "starting" when /ready first answers -- and "rsync.ai is up!" printed
+  # then sent the user to create a CDC pipeline against a Connect that was not
+  # there yet. Wait for it inside the same deadline; if time runs out, say which
+  # services are still coming up rather than claiming they are.
+  local pending unhealthy
+  pending=$(services_with_health starting)
+  if [[ -n "$pending" ]]; then
+    echo -n "  Waiting for $(printf '%s' "$pending" | tr '\n' ' ' | sed 's/ *$//') "
+    while [[ -n "$pending" ]] && (( SECONDS < deadline )); do
+      echo -n "."
+      sleep 3
+      pending=$(services_with_health starting)
+    done
+    echo ""
+  fi
+  unhealthy=$(services_with_health unhealthy)
+
   if [[ -n "$READY_REASON" ]]; then
     warn "rsync.ai is up (${READY_REASON})"
   else
     info "rsync.ai is up!"
+  fi
+  if [[ -n "$pending" ]]; then
+    warn "Still starting: $(printf '%s' "$pending" | tr '\n' ' ' | sed 's/ *$//') — usually about a minute more."
+    echo "  You can sign in now. Check progress with: ${COMPOSE_CMD}ps"
+    if grep -qx kafka-connect <<<"$pending"; then
+      echo "  CDC pipelines can start once kafka-connect is healthy."
+    fi
+  fi
+  if [[ -n "$unhealthy" ]]; then
+    warn "Unhealthy: $(printf '%s' "$unhealthy" | tr '\n' ' ' | sed 's/ *$//')"
+    echo "  See why: ${COMPOSE_CMD}logs --tail=100 <service>"
   fi
 
   # The loop above proves the gateway is serving on loopback; it says nothing
@@ -1885,6 +1939,153 @@ set_env_value() {
     END { if (!seen) print k "=" v }
   ' "$file" > "$tmp"
   mv "$tmp" "$file"
+}
+
+# ─── Server size ─────────────────────────────────────────────────────────────
+# One table for every value that scales with the machine: container memory
+# ceilings, JVM heaps, Redis maxmemory, Postgres max_connections and each
+# service's Postgres pool cap. install-k8s.sh carries this function verbatim
+# (llm-service/tests/test_install_size_profiles.py fails when the copies
+# differ), and the medium column is docker-compose.quickstart.yml's own
+# defaults, so a stack started without this installer runs medium.
+#
+# small keeps medium's JVM heaps: on a 2 vCPU / 8 GB node the idle broker held
+# ~605 MB resident at -Xmx512m and Connect used 162 of a 256 MB heap, so
+# neither has room to give. What small trims is the orchestrator's ceiling --
+# which also halves the tables it copies at once, since table_concurrency.go
+# sizes that from the cgroup limit -- and the pool caps. large is not yet
+# measured on such a host: it raises ceilings, heaps and pools, and on
+# Kubernetes never what a pod requests.
+#
+# Pool budget: each size's caps plus ~20 for llm-service, psql and the
+# superuser stay under its max_connections. One container each (Docker): small
+# 62, medium 76, large 140. The chart runs two api-gateway replicas at medium
+# and large: 86 and 160 there, so medium runs 120 connections, not Postgres's
+# default 100 (86 + 20 = 106).
+size_values() {
+  # One row per knob: <variable> <small> <medium> <large>.
+  local col
+  case "$1" in small) col=2 ;; medium) col=3 ;; large) col=4 ;; *) return 1 ;; esac
+  awk -v c="$col" 'NF && $1 !~ /^#/ { print $1 "=" $c }' <<'SIZES'
+# variable                          small   medium  large
+RSYNC_ORCHESTRATOR_MEM_LIMIT        1g      2g      4g
+RSYNC_POSTGRES_MEM_LIMIT            1g      1g      2g
+RSYNC_POSTGRES_MAX_CONNECTIONS      100     120     200
+RSYNC_POSTGRES_SHARED_BUFFERS       128MB   128MB   512MB
+RSYNC_REDIS_MEM_LIMIT               768m    768m    1536m
+RSYNC_REDIS_MAXMEMORY               512mb   512mb   1gb
+RSYNC_KAFKA_MEM_LIMIT               1536m   1536m   2g
+RSYNC_KAFKA_HEAP_MIN                256m    256m    512m
+RSYNC_KAFKA_HEAP_MAX                512m    512m    1g
+RSYNC_CONNECT_MEM_LIMIT             2048m   2048m   3g
+RSYNC_CONNECT_HEAP_MIN              256M    256M    512M
+RSYNC_CONNECT_HEAP_MAX              768M    768M    1536M
+APIGW_DB_MAX_OPEN_CONNS             6       10      20
+APIGW_DB_MAX_IDLE_CONNS             3       4       5
+ORCHESTRATOR_DB_MAX_OPEN_CONNS      6       10      20
+ORCHESTRATOR_DB_MAX_IDLE_CONNS      3       4       5
+ADAPTER_DB_MAX_OPEN_CONNS           4       6       10
+ADAPTER_DB_MAX_IDLE_CONNS           2       3       4
+SINK_DB_MAX_OPEN_CONNS              6       10      10
+SINK_DB_MAX_IDLE_CONNS              3       5       5
+TEMPORAL_SQL_MAX_CONNS              6       6       12
+TEMPORAL_SQL_MAX_IDLE_CONNS         2       2       4
+TEMPORAL_SQL_VIS_MAX_CONNS          4       4       8
+TEMPORAL_SQL_VIS_MAX_IDLE_CONNS     2       2       4
+SIZES
+}
+
+# Sets SIZE_CPUS, SIZE_MEM_MIB (0 = unread) and DETECTED_SIZE. Docker's view
+# first: on Docker Desktop the stack runs in a VM, and the VM's CPUs and memory
+# are what it gets, not the host's.
+detect_size() {
+  local out="" cpus="" mem=""
+  out="$(docker info --format '{{.NCPU}} {{.MemTotal}}' 2>/dev/null || true)"
+  cpus="${out%% *}"; mem="${out##* }"
+  [[ "$cpus" =~ ^[1-9][0-9]*$ ]] || cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+  [[ "$cpus" =~ ^[1-9][0-9]*$ ]] || cpus=0
+  if [[ "$mem" =~ ^[1-9][0-9]*$ ]]; then
+    mem=$(( mem / 1048576 ))
+  else
+    mem=$(( DETECTED_RAM_GB * 1024 ))
+  fi
+  SIZE_CPUS=$cpus
+  SIZE_MEM_MIB=$mem
+  if (( (cpus > 0 && cpus <= SIZE_SMALL_MAX_CPUS) || (mem > 0 && mem < SIZE_SMALL_BELOW_MEM_MIB) )); then
+    DETECTED_SIZE=small
+  elif (( cpus >= SIZE_LARGE_MIN_CPUS && mem >= SIZE_LARGE_MIN_MEM_MIB )); then
+    DETECTED_SIZE=large
+  else
+    DETECTED_SIZE=medium
+  fi
+}
+
+# Writes RSYNC_SIZE and the sized values into the .env, on a first install and
+# on every re-run. The size comes from this run's RSYNC_SIZE, else the one the
+# .env records, else auto. custom writes nothing: it is how an operator keeps
+# values edited by hand, which any other size rewrites on the next run.
+apply_size() {
+  local file="${INSTALL_DIR}/${ENV_FILE}" recorded requested size line knob
+  recorded="$(env_value RSYNC_SIZE)"
+  requested="${RSYNC_SIZE:-${recorded:-auto}}"
+  requested="$(printf '%s' "$requested" | tr '[:upper:]' '[:lower:]')"
+  case "$requested" in
+    small|medium|large|auto|custom) ;;
+    *) error "RSYNC_SIZE=${requested} is not a size: use small, medium, large, auto or custom."; exit 1 ;;
+  esac
+  # A .env from before sizes existed, with a sized value already in it, was
+  # edited by hand: keep it, rather than overwrite it on an ordinary upgrade.
+  if [[ -z "$recorded" && -z "${RSYNC_SIZE:-}" ]]; then
+    while IFS='=' read -r knob _; do
+      if [[ -n "$(env_value "$knob")" ]]; then
+        requested=custom
+        warn "${knob} is already set in the .env, so every sizing value stays as it is (RSYNC_SIZE=custom)."
+        warn "To size this install for the machine instead: RSYNC_SIZE=auto bash install.sh"
+        break
+      fi
+    done < <(size_values medium)
+  fi
+  if ! grep -q '^# ── Server size' "$file"; then
+    cat >> "$file" <<'EOF'
+
+# ── Server size ───────────────────────────────────────────────────────────────
+# RSYNC_SIZE sets the memory ceilings, JVM heaps, Redis maxmemory, Postgres
+# max_connections and Postgres pool caps on the lines after it, from one table
+# in install.sh (size_values). The installer rewrites those lines on every run:
+#
+#   auto     pick for this machine on each run, from the CPUs and memory Docker
+#            reports. The default.
+#   small    2 vCPU or less, or under 12 GiB: a 1g orchestrator (two tables
+#            copied at once) and smaller pool caps. JVM heaps as medium.
+#   medium   the compose file's own defaults (a 4 vCPU / 16 GiB host).
+#   large    8+ vCPU and 30+ GiB: higher ceilings, heaps and pool caps, and
+#            Postgres at 200 connections. Not yet measured on such a host.
+#   custom   leave every sized line as it is, for values edited by hand.
+#
+# To change it: RSYNC_SIZE=<size> bash install.sh (the size is kept here), or
+# edit the line and re-run the installer. A sized value edited by hand without
+# custom lasts only until the next run. EXECUTOR_TABLE_CONCURRENCY, if you set
+# it, pins the orchestrator's parallel table copies whatever the size.
+EOF
+  fi
+  set_env_value RSYNC_SIZE "$requested"
+  if [[ "$requested" == custom ]]; then
+    info "Server size: custom -- the sizing values in the .env are left as they are."
+    return 0
+  fi
+  detect_size
+  size="$requested"
+  [[ "$size" != auto ]] || size="$DETECTED_SIZE"
+  while IFS= read -r line; do
+    set_env_value "${line%%=*}" "${line#*=}"
+  done < <(size_values "$size")
+  local seen="${SIZE_CPUS} CPUs, $(awk -v m="$SIZE_MEM_MIB" 'BEGIN { printf "%.1f", m / 1024 }') GiB"
+  (( SIZE_CPUS > 0 && SIZE_MEM_MIB > 0 )) || seen="CPUs or memory unreadable"
+  if [[ "$requested" == auto ]]; then
+    info "Server size: ${size} (auto; Docker sees ${seen}). To pin one: RSYNC_SIZE=small|medium|large bash install.sh"
+  else
+    info "Server size: ${size} (RSYNC_SIZE; this machine reads as ${DETECTED_SIZE}, ${seen})"
+  fi
 }
 
 # Checkout mode's preconditions, before anything is written: an absolute path
@@ -2059,6 +2260,10 @@ main() {
      || ! grep -qE '^[[:space:]]*ollama-pull:' "${INSTALL_DIR}/${OLLAMA_FILE}"; then
     fetch "${OLLAMA_RAW_BASE}/${OLLAMA_FILE}" "${INSTALL_DIR}/${OLLAMA_FILE}"
   fi
+
+  # Both paths, after the .env exists: a new install writes it above, and an
+  # upgrade from before sizes existed gets its size here.
+  apply_size
 
   build_compose_args
 

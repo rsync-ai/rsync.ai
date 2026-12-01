@@ -1,30 +1,22 @@
-# Community (OSS / self-host) LLM service — moat-free.
+# Community (OSS / self-host) LLM service.
 #
-# This is the image `docker-compose.quickstart.yml` pulls for `llm-service` and
-# `planner`. It is the reason the quickstart can be pull-only: the private
-# ./Dockerfile bakes the connector-generation moat (src/agents/tool_generator/config
-# — vendor_apis.yaml, auth_rules.yaml, capability_rules.yaml, learned_apis.jsonl)
-# into a pullable artifact, which is irreversible once the registry is public, so
-# that image is deliberately absent from .github/workflows/docker-publish.yml.
+# This is the image `docker-compose.quickstart.yml` pulls for `llm-service`,
+# `planner` and `tool-generator`. It is the reason the quickstart can be pull-only.
 #
-# What ships here: the LLM gateway (/chat — the ONLY pipeline-creation path in the
-# product today), the planner, the Data Explorer, suggestions, the PII scanner, and
-# the moat-free connector-deploy runtime. What does not: every path in
-# ./oss-strip-list.txt.
+# What ships here: the LLM gateway (/chat), the planner, the Data Explorer,
+# suggestions, the PII scanner, and the whole connector generator -- the
+# deterministic OpenAPI renderer AND the AI generator that builds a connector from
+# an API's URL or docs with the operator's own LLM key
+# (`python -m src.agents.tool_generator.service`). Until v0.3.0 the AI half was
+# withheld from this image by an allowlist COPY and a public-cut strip list;
+# both are gone, so the source tree and the image are the same set of modules.
 #
-# ── ALLOWLIST, not a deny-list ──────────────────────────────────────────────────
-# The COPY lines below name what enters the image. A stripped path can therefore
-# never reach a layer — not even an intermediate one a cache export could publish,
-# which a `COPY src/ ./src/` + `RUN rm -rf` build could not promise.
-#
-# The cost of an allowlist is that a NEW top-level module is silently omitted
-# instead of loudly leaked. tests/test_oss_image_boundary.py closes that: it walks
-# `git ls-files` and asserts every tracked file under src/ and prompts/ is either
-# covered by a COPY line here or listed in oss-strip-list.txt — never neither, and
-# never both. Add a module → add a COPY line or a strip entry, or CI fails.
+# What it does not carry: docker-ce-cli / buildx. It never builds a connector --
+# the connector-deployer holds the socket and builds on request (DEPLOYER_URL).
 #
 # The sibling ./Dockerfile.oss builds the much smaller connector-lifecycle image
-# (deploy only, no LLM dependencies). Both are published; see docker-publish.yml.
+# (deploy + deterministic /v1/generate only, no LLM dependencies), which the Helm
+# chart runs. Both are published; see docker-publish.yml.
 
 FROM python:3.11-slim
 
@@ -43,51 +35,10 @@ RUN python -m spacy download en_core_web_sm
 
 RUN useradd -m -u 1000 appuser
 
-# ── ALLOWLIST COPY — moat-free modules ONLY ─────────────────────────────────────
-# Keep in lockstep with oss-strip-list.txt (enforced by tests/test_oss_image_boundary.py).
-COPY src/__init__.py ./src/__init__.py
-COPY src/egress/ ./src/egress/
-COPY src/gateway/ ./src/gateway/
-COPY src/lifecycle/ ./src/lifecycle/
-COPY src/lineage/ ./src/lineage/
-COPY src/text2sql/ ./src/text2sql/
-COPY src/utils/ ./src/utils/
-
-COPY src/agents/__init__.py ./src/agents/__init__.py
-COPY src/agents/connector_resolver/ ./src/agents/connector_resolver/
-COPY src/agents/dag_planner/ ./src/agents/dag_planner/
-COPY src/agents/explorer/ ./src/agents/explorer/
-COPY src/agents/pii_scanner/ ./src/agents/pii_scanner/
-COPY src/agents/planner/ ./src/agents/planner/
-COPY src/agents/suggestions/ ./src/agents/suggestions/
-
-# The generation package: its __init__, the moat-free deploy runtime, and the
-# deterministic renderer. The renderer turns an OpenAPI document into a connector
-# with no model call and no API key — `python -m agents.tool_generator.scaffold.cli`
-# — which is what lets a self-hosted user add a connector for an API we do not
-# curate. What stays out is the curated intelligence that decides WHAT to build:
-# config/ (vendor_apis.yaml, auth_rules.yaml, capability_rules.yaml,
-# learned_apis.jsonl), agents/, harness/, mock_server/ and their prompts.
-#
-# Adding a subdirectory here is a moat decision, not a packaging one. Check it
-# against oss-strip-list.txt's header before you add a line.
-COPY src/agents/tool_generator/__init__.py ./src/agents/tool_generator/__init__.py
-COPY src/agents/tool_generator/contracts/ ./src/agents/tool_generator/contracts/
-COPY src/agents/tool_generator/deployment/ ./src/agents/tool_generator/deployment/
-COPY src/agents/tool_generator/generator/ ./src/agents/tool_generator/generator/
-COPY src/agents/tool_generator/scaffold/ ./src/agents/tool_generator/scaffold/
-COPY src/agents/tool_generator/schemas/ ./src/agents/tool_generator/schemas/
-COPY src/agents/tool_generator/templates/ ./src/agents/tool_generator/templates/
-COPY src/agents/tool_generator/validation/ ./src/agents/tool_generator/validation/
-
-# prompts/standards + prompts/tool_generator are generation prompts — stripped.
-COPY prompts/assistant/ ./prompts/assistant/
-COPY prompts/chat/ ./prompts/chat/
-COPY prompts/diagnose/ ./prompts/diagnose/
-COPY prompts/explorer/ ./prompts/explorer/
-COPY prompts/hitl/ ./prompts/hitl/
-COPY prompts/planner/ ./prompts/planner/
-COPY prompts/suggestions/ ./prompts/suggestions/
+# The whole source tree, as the private ./Dockerfile copies it. .dockerignore keeps
+# tests and bytecode out.
+COPY src/ ./src/
+COPY prompts/ ./prompts/
 
 # The licence attributions for what this image ships. A repo-root file this build's
 # context cannot reach, so it comes through the `legal` named context (the repo root).
@@ -107,6 +58,7 @@ ARG GIT_COMMIT=dev
 ARG BUILD_TIME=unknown
 ENV GIT_COMMIT=${GIT_COMMIT} BUILD_TIME=${BUILD_TIME}
 
-# `llm-service` runs this default; `planner` overrides it with
-# `python -m src.agents.planner.service` in the compose file.
+# `llm-service` runs this default; `planner` and `tool-generator` override it
+# (`python -m src.agents.planner.service`, `python -m src.agents.tool_generator.service`)
+# in the compose file.
 CMD ["python", "-m", "src.gateway.main"]

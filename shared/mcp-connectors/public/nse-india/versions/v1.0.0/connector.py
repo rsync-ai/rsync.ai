@@ -62,7 +62,8 @@ Two fixed hosts: the archive (NSE_ARCHIVE_BASE_URL, tests pass base_url) for the
 files, and www.nseindia.com (NSE_WWW_BASE_URL, tests pass www_base_url) for the
 corporate-action and FII/DII APIs. Neither comes from the connection config, so
 a pipeline cannot point the connector at another host. Redirects to another host
-are refused.
+are refused, except NSE's own 301 from www.nseindia.com to www.nseindia.in
+(_NSE_HOST_MOVES), which carries the same plain request.
 
 Self-contained stdlib JSON-RPC skeleton, cloned from sample-data (no
 base_connector, no third-party deps): HTTP on /mcp in the image
@@ -1068,11 +1069,24 @@ class _Transient(Exception):
     """A failure worth one more try: reset, timeout, 429, 5xx."""
 
 
+# The one cross-host hop followed: NSE's own move of its API from www.nseindia.com
+# to www.nseindia.in (a 301 from NSE's edge, seen 2026-11-26), https to https on
+# the default port, in that direction only.
+_NSE_HOST_MOVES = frozenset({("www.nseindia.com", "www.nseindia.in")})
+
+
 class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         old = urllib.parse.urlsplit(req.full_url)
         new = urllib.parse.urlsplit(urllib.parse.urljoin(req.full_url, newurl))
-        if (new.scheme, new.hostname, new.port) != (old.scheme, old.hostname, old.port):
+        same_host = (new.scheme, new.hostname, new.port) == (old.scheme, old.hostname, old.port)
+        nse_move = (
+            old.scheme == new.scheme == "https"
+            and old.port is None
+            and new.port is None
+            and (old.hostname, new.hostname) in _NSE_HOST_MOVES
+        )
+        if not (same_host or nse_move):
             raise _SourceError(f"refused a redirect from {old.hostname} to {new.hostname or newurl!r}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 

@@ -32,9 +32,8 @@ unguarded before the change:
 The identifier is a ``LicenseRef-``: this is a custom licence, not an SPDX-listed
 one, and calling it anything else would be a false label.
 
-Everything here is present in both the private tree and the public cut, except the
-generator schema, which the OSS strip list removes -- that one check skips itself
-when its subject is absent, rather than failing the public suite.
+Everything here is present in both the private tree and the public cut -- the
+generator schema too, since v0.3.0 ships the generator -- so nothing here skips.
 """
 
 import json
@@ -153,8 +152,7 @@ def test_every_connector_says_the_same_licence():
 
 def test_the_generator_default_matches():
     schema = REPO / "llm-service/src/agents/tool_generator/schemas/spec.py"
-    if not schema.exists():
-        pytest.skip("the tool generator is not in the public cut")
+    assert schema.is_file(), f"{schema} is missing -- the generator's spec schema moved?"
     match = re.search(r"^\s*license:\s*str\s*=\s*Field\(default=\"([^\"]*)\"", schema.read_text(), re.M)
     assert match, "could not find the generator's licence default"
     assert match.group(1) == LICENSE_ID, (

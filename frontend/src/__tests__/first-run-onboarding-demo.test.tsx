@@ -148,6 +148,28 @@ describe("FirstRunOnboarding — Start with sample data", () => {
     )
   })
 
+  // The first seed deploys two connector containers — about a minute on a
+  // 2 vCPU host. A bare "Setting up…" spinner for that long reads as hung, so
+  // the wait is named while it lasts, and only while it lasts.
+  it("says the first run takes about a minute while the seed is in flight", async () => {
+    let finish: (r: Response) => void = () => {}
+    mockFetch.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/v1/demo/status")) return res(200, demoStatus)
+      if (path.startsWith("/api/v1/demo/seed")) return new Promise<Response>((resolve) => (finish = resolve))
+      return res(200, { total: 0, connections: [], pipelines: [], queries_used: 0 })
+    })
+    render(<FirstRunOnboarding initial={empty} />)
+
+    expect(screen.queryByText(/about a minute/)).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole("button", { name: /Start with sample data/ }))
+
+    expect(await screen.findByRole("status")).toHaveTextContent(/The first time takes about a minute/)
+
+    finish(res(200, seeded))
+    await waitFor(() => expect(push).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByText(/about a minute/)).not.toBeInTheDocument())
+  })
+
   // Control: the navigation is tied to a successful seed, so a test that only
   // checked "push was called" could not pass on a broken seed.
   it("stays put and says why when seeding fails", async () => {

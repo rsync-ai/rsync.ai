@@ -1,0 +1,126 @@
+{
+  "data": {
+    "__schema": {
+      "queryType": {"name": "QueryRoot"},
+      "mutationType": {"name": "Mutation"},
+      "subscriptionType": null,
+      "types": [
+        {
+          "kind": "OBJECT",
+          "name": "QueryRoot",
+          "description": "Root query type",
+          "fields": [
+            {
+              "name": "order",
+              "description": "Returns an Order by ID.",
+              "args": [
+                {
+                  "name": "id",
+                  "description": "Order GID",
+                  "type": {
+                    "kind": "NON_NULL",
+                    "name": null,
+                    "ofType": {"kind": "SCALAR", "name": "ID", "ofType": null}
+                  },
+                  "defaultValue": null
+                }
+              ],
+              "type": {"kind": "OBJECT", "name": "Order", "ofType": null},
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "orders",
+              "description": "Paginated orders",
+              "args": [
+                {
+                  "name": "first",
+                  "description": "First N",
+                  "type": {"kind": "SCALAR", "name": "Int", "ofType": null},
+                  "defaultValue": null
+                },
+                {
+                  "name": "after",
+                  "description": "Cursor",
+                  "type": {"kind": "SCALAR", "name": "String", "ofType": null},
+                  "defaultValue": null
+                }
+              ],
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "OBJECT",
+                  "name": "OrderConnection",
+                  "ofType": null
+                }
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "deprecatedField",
+              "description": "old",
+              "args": [],
+              "type": {"kind": "SCALAR", "name": "String", "ofType": null},
+              "isDeprecated": true,
+              "deprecationReason": "Use newField instead"
+            }
+          ],
+          "inputFields": null,
+          "enumValues": null,
+          "interfaces": [],
+          "possibleTypes": null
+        },
+        {
+          "kind": "OBJECT",
+          "name": "Mutation",
+          "fields": [
+            {
+              "name": "orderUpdate",
+              "args": [
+                {
+                  "name": "input",
+                  "type": {
+                    "kind": "NON_NULL",
+                    "name": null,
+                    "ofType": {"kind": "INPUT_OBJECT", "name": "OrderInput", "ofType": null}
+                  },
+                  "defaultValue": null
+                }
+              ],
+              "type": {"kind": "OBJECT", "name": "OrderUpdatePayload", "ofType": null},
+              "isDeprecated": false
+            }
+          ]
+        },
+        {
+          "kind": "OBJECT",
+          "name": "Order",
+          "fields": [
+            {"name": "id", "args": [], "type": {"kind": "NON_NULL", "ofType": {"kind": "SCALAR", "name": "ID"}}, "isDeprecated": false},
+            {"name": "name", "args": [], "type": {"kind": "SCALAR", "name": "String"}, "isDeprecated": false},
+            {"name": "totalPriceSet", "args": [], "type": {"kind": "OBJECT", "name": "MoneyBag"}, "isDeprecated": false}
+          ]
+        },
+        {"kind": "SCALAR", "name": "Money"},
+        {"kind": "SCALAR", "name": "DateTime"},
+        {"kind": "SCALAR", "name": "URL"},
+        {"kind": "SCALAR", "name": "BigInt"},
+        {"kind": "SCALAR", "name": "ID"},
+        {"kind": "SCALAR", "name": "String"},
+        {"kind": "SCALAR", "name": "Int"},
+        {
+          "kind": "ENUM",
+          "name": "OrderDisplayFulfillmentStatus",
+          "enumValues": [
+            {"name": "UNFULFILLED", "isDeprecated": false},
+            {"name": "PARTIALLY_FULFILLED", "isDeprecated": false},
+            {"name": "FULFILLED", "isDeprecated": false}
+          ]
+        },
+        {"kind": "OBJECT", "name": "__Type", "fields": []}
+      ]
+    }
+  }
+}

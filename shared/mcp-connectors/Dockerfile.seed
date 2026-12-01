@@ -11,14 +11,23 @@
 #   internal/       debezium, kafka-mcp-sink, minio (+ context7) internal connectors
 #   schemas/        connector spec schemas used at build time
 #   base_connector.py   shared base class (also the BuildKit `shared` context for JIT builds)
+#   oauth/          the OAuth provider registry (providers.json + oauth_registry.py). The
+#                   api-gateway loads providers.json; the AI connector generator resolves a
+#                   connector's provider through oauth_registry.py and registers each OAuth
+#                   connector it builds in providers.json (seed-connectors.sh keeps those
+#                   registrations across an upgrade). Entries name env vars, never a secret.
+#                   No connector imports it -- a connector holds the token the connection
+#                   config hands it and never stores or refreshes one
+#                   (KI-OAUTH-TOKEN-STORE-UNREACHABLE-BY-ITS-ONLY-USERS) -- and no connector
+#                   container mounts this volume.
 #
-# INTENTIONALLY NOT baked (moat / generation-only):
+# INTENTIONALLY NOT baked (nothing reads them at runtime):
 #   generators/     connector-generation tooling (method_injector.py)
-#   oauth/          curated OAuth registry (providers.json + oauth_registry.py) — cloud-only.
-#                   base_connector.py imports nothing from it: a connector holds the token the
-#                   connection config hands it and never stores or refreshes one
-#                   (KI-OAUTH-TOKEN-STORE-UNREACHABLE-BY-ITS-ONLY-USERS).
 #   tests/, *.md    not needed at runtime
+#
+# tests/test_seed_ships_what_services_read.py fails when a service reads a top-level path
+# of this tree that no COPY below bakes -- cloud bind-mounts the whole tree, so only a
+# self-host install would ever notice.
 FROM busybox:1.38
 
 WORKDIR /seed
@@ -26,6 +35,7 @@ COPY public/ ./public/
 COPY internal/ ./internal/
 COPY schemas/ ./schemas/
 COPY base_connector.py ./base_connector.py
+COPY oauth/ ./oauth/
 
 # The licence attributions for what this image ships. A repo-root file this build's
 # context cannot reach, so it comes through the `legal` named context (the repo root).

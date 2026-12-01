@@ -1,0 +1,361 @@
+# Documentation Fetch Policy Rules
+# VERSION: 1.0.0
+#
+# Used by OfficialDocsFetcher and OpenAPI discovery to determine
+# which URLs are safe and trusted for fetching API documentation.
+#
+# Key principles:
+# - Security first: strict SSRF protection
+# - Tiered trust: different confidence for different sources
+# - Adaptive: learn from successful fetches (with guardrails)
+
+# =============================================================================
+# URL Allowlist Tiers
+# =============================================================================
+
+allowlist:
+  # Tier 1: Trusted official documentation sites (highest confidence)
+  # These are manually curated, known-good official documentation URLs
+  tier_1_trusted:
+    confidence_multiplier: 1.0
+    patterns:
+      # Payment/Fintech
+      - "stripe.com/docs/*"
+      - "docs.stripe.com/*"
+      - "developer.paypal.com/*"
+      - "developers.braintreepayments.com/*"
+      - "docs.adyen.com/*"
+      
+      # CRM/Marketing
+      - "developers.hubspot.com/*"
+      - "developer.salesforce.com/*"
+      - "developers.pipedrive.com/*"
+      - "www.zoho.com/*/api/*"
+      - "developer.zoho.com/*"
+      - "docs.segment.com/*"
+      - "segment.com/docs/*"
+      - "docs.mparticle.com/*"
+      - "developer.mailchimp.com/*"
+      - "docs.sendgrid.com/*"
+      
+      # Developer Tools
+      - "docs.github.com/*"
+      - "developer.github.com/*"
+      - "docs.gitlab.com/*"
+      - "developer.atlassian.com/*"
+      - "api.slack.com/*"
+      - "developers.notion.com/*"
+      - "airtable.com/developers/*"
+      
+      # Cloud Providers
+      - "developers.google.com/*"
+      - "cloud.google.com/*/docs/*"
+      - "docs.aws.amazon.com/*"
+      - "learn.microsoft.com/*"
+      - "docs.microsoft.com/*"
+      
+      # E-commerce
+      - "shopify.dev/*"
+      - "developer.shopify.com/*"
+      - "developer.bigcommerce.com/*"
+      - "developer.woocommerce.com/*"
+      
+      # Communication
+      - "www.twilio.com/docs/*"
+      - "developers.intercom.com/*"
+      - "developer.zendesk.com/*"
+      - "developers.freshdesk.com/*"
+      
+      # Social/Analytics
+      - "developers.facebook.com/*"
+      - "developer.twitter.com/*"
+      - "developers.google.com/analytics/*"
+      - "developer.mixpanel.com/*"
+      - "docs.amplitude.com/*"
+      
+      # Databases (cloud)
+      - "docs.mongodb.com/*"
+      - "www.mongodb.com/docs/*"
+      - "docs.snowflake.com/*"
+      - "docs.databricks.com/*"
+      - "planetscale.com/docs/*"
+
+  # Tier 2: Heuristic URL templates (medium confidence)
+  # Generated from service name using common patterns
+  tier_2_heuristic:
+    confidence_multiplier: 0.9
+    enabled: true
+    templates:
+      - "https://docs.{service}.com/*"
+      - "https://developers.{service}.com/*"
+      - "https://developer.{service}.com/*"
+      - "https://api.{service}.com/docs/*"
+      - "https://{service}.com/docs/*"
+      - "https://{service}.com/docs/api/*"
+      - "https://{service}.com/developer/*"
+      - "https://www.{service}.com/docs/*"
+      - "https://{service}.io/docs/*"
+      - "https://docs.{service}.io/*"
+
+  # Tier 3: Curated fallback seeds for problematic APIs
+  # Service-specific URLs that don't fit standard patterns
+  tier_3_curated_fallback:
+    confidence_multiplier: 0.85
+    services:
+      segment:
+        urls:
+          - "https://segment.com/docs/connections/sources/"
+          - "https://segment.com/docs/api/public-api/"
+          - "https://segment.com/docs/api/config-api/"
+        notes: "Segment has multiple APIs with different auth"
+      
+      mparticle:
+        urls:
+          - "https://docs.mparticle.com/developers/server/"
+          - "https://docs.mparticle.com/developers/sdk/"
+        notes: "mParticle Platform API uses OAuth2 client credentials"
+      
+      zoho:
+        urls:
+          - "https://www.zoho.com/crm/developer/docs/api/v2/"
+          - "https://www.zoho.com/accounts/protocol/oauth.html"
+        notes: "Zoho uses custom OAuth header format"
+      
+      intercom:
+        urls:
+          - "https://developers.intercom.com/docs/build-an-integration/learn-more/rest-apis/"
+        notes: "Intercom uses Bearer token auth"
+      
+      freshworks:
+        urls:
+          - "https://developers.freshdesk.com/api/"
+          - "https://developers.freshsales.io/api/"
+        notes: "Freshworks products use API key as basic auth username"
+
+# =============================================================================
+# Blocked URLs and SSRF Protection
+# =============================================================================
+
+blocked:
+  # Never fetch from these (SSRF protection)
+  hosts:
+    - "localhost"
+    - "127.0.0.1"
+    - "0.0.0.0"
+    - "::1"
+    - "*.local"
+    - "*.internal"
+    - "*.localhost"
+    - "*.localdomain"
+    - "metadata.google.internal"
+    - "169.254.169.254"  # AWS metadata
+    - "100.100.100.200"  # Alibaba metadata
+    
+  # Block private IP ranges (checked at DNS resolution time)
+  private_ip_ranges:
+    - "10.0.0.0/8"
+    - "172.16.0.0/12"
+    - "192.168.0.0/16"
+    - "127.0.0.0/8"
+    - "169.254.0.0/16"
+    - "fc00::/7"  # IPv6 private
+    - "fe80::/10"  # IPv6 link-local
+    
+  # Never allow these schemes
+  schemes:
+    - "file"
+    - "ftp"
+    - "gopher"
+    - "data"
+    - "javascript"
+    
+  # Require HTTPS for production
+  require_https: true
+  allow_http_for_localhost_dev: true
+
+# =============================================================================
+# Adaptive Allowlist (Self-Learning with Guardrails)
+# =============================================================================
+
+adaptive:
+  enabled: true
+  
+  # Promotion criteria: when to add a URL root to learned allowlist
+  promotion:
+    min_successful_fetches: 5
+    min_quality_score: 0.7
+    must_match_tier2_template: true
+    max_age_days: 90  # Re-verify after this period
+    
+  # Demotion criteria: when to remove from learned allowlist
+  demotion:
+    consecutive_failures: 3
+    quality_score_below: 0.5
+    
+  # Storage
+  storage:
+    redis_key_prefix: "toolgen:allowlist:learned"
+    max_entries_per_service: 5
+
+# =============================================================================
+# Fetch Settings
+# =============================================================================
+
+fetch:
+  # Timeouts
+  connect_timeout_seconds: 5
+  read_timeout_seconds: 15
+  total_timeout_seconds: 30
+  
+  # Size limits
+  max_response_bytes: 5242880  # 5MB
+  max_pages_per_service: 5
+  
+  # Rate limiting (per domain)
+  rate_limit:
+    requests_per_minute: 10
+    concurrent_per_host: 2
+    backoff_on_429: true
+    backoff_base_seconds: 2
+    backoff_max_seconds: 60
+    
+  # User agent
+  user_agent: "RsyncAI-DocFetcher/1.0 (compatible; +https://rsync.ai)"
+  
+  # Retry policy
+  retry:
+    max_retries: 2
+    retry_on_status: [429, 500, 502, 503, 504]
+    retry_on_network_error: true
+
+# =============================================================================
+# Cache TTL Tiers
+# =============================================================================
+
+cache:
+  enabled: true
+  
+  ttl_tiers:
+    # Tier 1 trusted docs: long TTL
+    tier_1:
+      ttl_hours: 168  # 7 days
+      revalidate: true
+      
+    # Tier 2 heuristic docs: medium TTL
+    tier_2:
+      ttl_hours: 72  # 3 days
+      revalidate: true
+      
+    # Tier 3 curated fallback: medium TTL
+    tier_3:
+      ttl_hours: 72  # 3 days
+      revalidate: true
+      
+    # OpenAPI specs: medium-long TTL
+    openapi:
+      ttl_hours: 168  # 7 days
+      revalidate: true
+      
+    # Negative cache (404, blocked, low-quality)
+    negative:
+      ttl_hours: 6
+      revalidate: false
+      
+  # Cache key versioning (bump to invalidate all caches)
+  # 1.1: entries carry truncated_from; a 1.0 copy of a cut page would read as whole.
+  version: "1.1"
+
+# =============================================================================
+# OpenAPI Discovery Settings
+# =============================================================================
+
+openapi_discovery:
+  enabled: true
+  
+  # Well-known paths to check
+  well_known_paths:
+    - "/openapi.json"
+    - "/openapi.yaml"
+    - "/swagger.json"
+    - "/swagger.yaml"
+    - "/api-docs"
+    - "/api-docs.json"
+    - "/v1/openapi.json"
+    - "/v2/openapi.json"
+    - "/v3/openapi.json"
+    - "/.well-known/openapi"
+    - "/api/openapi.json"
+    - "/docs/openapi.json"
+    
+  # Link mining: patterns to look for in HTML
+  link_patterns:
+    - "openapi"
+    - "swagger"
+    - "api-spec"
+    - "api.json"
+    - "api.yaml"
+    
+  # Parse security schemes from OpenAPI
+  extract_security_schemes: true
+  security_scheme_confidence: 0.95
+
+# =============================================================================
+# Quality Scoring Thresholds
+# =============================================================================
+
+quality:
+  # Minimum score to accept documentation
+  min_score: 0.5
+  
+  # Scoring weights
+  weights:
+    text_length: 0.15
+    auth_hints: 0.25
+    endpoint_evidence: 0.25
+    link_density: 0.10
+    boilerplate: 0.10
+    code_blocks: 0.15
+    
+  # Text length thresholds
+  text_length:
+    min_chars: 500
+    optimal_chars: 5000
+    max_chars: 500000
+    
+  # Auth hint keywords (presence boosts score)
+  auth_hints:
+    - "authorization"
+    - "authentication"
+    - "api key"
+    - "api_key"
+    - "bearer"
+    - "oauth"
+    - "token"
+    - "credentials"
+    - "x-api-key"
+    
+  # Endpoint evidence patterns
+  endpoint_evidence:
+    - "GET /"
+    - "POST /"
+    - "PUT /"
+    - "DELETE /"
+    - "PATCH /"
+    - "curl "
+    - "HTTP/1"
+    - "HTTP/2"
+    - "-X GET"
+    - "-X POST"
+    
+  # Max link density (links / total_words)
+  max_link_density: 0.3
+  
+  # Boilerplate patterns to detect (presence lowers score)
+  boilerplate_patterns:
+    - "sign up"
+    - "log in"
+    - "cookie policy"
+    - "privacy policy"
+    - "terms of service"
+    - "all rights reserved"
+    - "subscribe to newsletter"
