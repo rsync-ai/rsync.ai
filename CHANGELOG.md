@@ -12,6 +12,8 @@ All notable changes to rsync.ai are documented in this file.
 Changes since the last release. They move under a version heading when that version
 is tagged.
 
+## [0.3.1] - 2026-12-03
+
 Fixes only, from testing v0.3.0 on a fresh VM and a GKE cluster. No new features, no
 migration. Upgrade in place: re-run `install.sh` (or `helm upgrade`) at v0.3.1.
 
@@ -34,9 +36,12 @@ migration. Upgrade in place: re-run `install.sh` (or `helm upgrade`) at v0.3.1.
   Snowflake and ClickHouse destinations decode the source's binary encoding. v0.3.0 stored
   its JSON text, so a BYTEA column held `{"__binary_base64__": …}`. Databricks, Redshift,
   BigQuery, MongoDB and object-store destinations are not fixed yet.
-- **A MySQL `BIGINT UNSIGNED` column copies whole** as a decimal. v0.3.0 made it `BIGINT`,
-  so every row of a table holding an id above 2^63-1 went to the dead-letter queue. Batch
-  only; MySQL CDC is not fixed yet.
+- **A MySQL `BIGINT UNSIGNED` column becomes a numeric column**, not `BIGINT`. v0.3.0 made
+  it `BIGINT`, so every row of a table holding an id above 2^63-1 went to the dead-letter
+  queue. **Such ids still don't copy exactly:** a batch copy rounds whole numbers above
+  2^53. An earlier version of this entry said the column "copies whole"; that was wrong. A
+  destination table v0.3.0 already created keeps its `BIGINT` column. Batch only; MySQL CDC
+  is not fixed yet.
 - **Restarting the platform database no longer dead-letters CDC rows.** If the read of a
   pipeline's transform rules fails, the sink holds the offsets and retries for 300 s, then
   fails closed. Before, each row that arrived during the outage went to the dead-letter queue.
