@@ -644,6 +644,10 @@ apiGateway:
   # Only set true when a Cloudflare tunnel terminates in front of the ingress —
   # it makes the gateway trust CF-Connecting-IP for rate limiting.
   trustCloudflare: false
+  # Comma-separated CIDRs of the proxy in front (e.g. the ingress controller's
+  # pod range). Empty = believe no X-Forwarded-For: the login limiter keys on
+  # the TCP peer, so behind an ingress every client shares one bucket.
+  trustedProxyCIDRs: ""
   autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 6, targetCPUUtilizationPercentage: 70 }
 
 orchestrator:

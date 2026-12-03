@@ -61,11 +61,11 @@ from base_connector import (  # noqa: E402
 # `COPY --from=shared canonical_types.py` (see Dockerfile). Dev/test resolves it
 # from the public/ root.
 try:
-    from canonical_types import canonical_to_ddl  # noqa: E402
+    from canonical_types import canonical_to_ddl, unwrap_wire_binary  # noqa: E402
 except ImportError:  # pragma: no cover - dev/test path
     sys.path.insert(0, os.path.abspath(os.path.join(
         os.path.dirname(__file__), "..", "..", "..", "..")))
-    from canonical_types import canonical_to_ddl  # noqa: E402
+    from canonical_types import canonical_to_ddl, unwrap_wire_binary  # noqa: E402
 
 # Stable batch paging (KI-WAREHOUSE-BATCH-PAGING-UNORDERED), shipped the same
 # way: `COPY --from=shared sql_paging.py`.
@@ -282,7 +282,11 @@ class SnowflakeMCPServer(DestinationLoadMixin, BaseMCPConnector):
 
     @staticmethod
     def _coerce(v: Any) -> Any:
-        """Coerce non-scalar row values for the DB driver (dict/list -> JSON)."""
+        """Coerce non-scalar row values for the DB driver (dict/list -> JSON).
+
+        A source's wire-binary object ({"__binary_base64__": ...}) becomes its
+        bytes, which the driver binds as BINARY (canonical_types.py)."""
+        v = unwrap_wire_binary(v)
         if isinstance(v, (dict, list)):
             import json
 

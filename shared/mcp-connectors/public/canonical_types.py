@@ -16,6 +16,8 @@ Contract:
 Adding a source = follow the contract. Adding a sink = one canonical->dialect
 mapper. Zero cross-connector code.
 """
+import base64
+import binascii
 import re
 from typing import Any, Optional
 
@@ -262,6 +264,13 @@ def canonicalize_type(t: Any, *, dialect: Optional[str] = None,
         return mapped
     # MySQL/PG can append "(N)" or " unsigned" — strip and retry.
     base = lower.split("(", 1)[0].split(" ", 1)[0].strip()
+    # MySQL BIGINT UNSIGNED (a SERIAL column reports as one) reaches 2^64-1, past
+    # int64, so it is "decimal" exactly like ClickHouse UInt64 above. Stripping
+    # " unsigned" made it "integer" -> a BIGINT column, and v0.3.0 sent every
+    # row of a table holding an id above 2^63-1 to the DLQ. Narrower unsigned
+    # ints (max 2^32-1) still fit int64.
+    if base == "bigint" and "unsigned" in lower.split():
+        return "decimal"
     if base in CANONICAL_TYPES:
         return base
     return _DIALECT_TO_CANONICAL.get(base, "string")
@@ -411,3 +420,40 @@ def canonical_to_ddl(dialect: str, type_str: Any, *,
         return b["lone"] if single_key else b["composite"]
 
     return table[canon]
+
+
+# =============================================================================
+# WIRE BINARY (batch path)
+# =============================================================================
+#
+# JSON has no bytes, so the MySQL, MongoDB, Oracle and SQL Server SOURCES send a
+# binary value (BLOB, VARBINARY, BSON Binary, RAW) as ONE-key object
+# {"__binary_base64__": "<base64>"} (each source's base_connector._json_safe).
+# A sink that does not undo it stores that object: v0.3.0's PostgreSQL sink
+# json.dumps'd it, so a BYTEA column held the bytes of the JSON text, not the
+# value (rel030 VM, MySQL batch: 0xAB landed as '{"__binary_base64__": "qw=="}').
+# Every sink's bind step calls this BEFORE its "dict -> JSON text" rule.
+WIRE_BINARY_KEY = "__binary_base64__"
+
+
+def unwrap_wire_binary(v: Any, *, as_text: bool = False) -> Any:
+    """Return the bytes a source's wire-binary object stands for.
+
+    ``as_text=True`` returns the base64 text instead, for a sink whose
+    canonical ``binary`` column is a TEXT type (SQL Server NVARCHAR(MAX),
+    Oracle CLOB, ClickHouse String): the same form the CDC path already writes
+    for bytes, so batch and CDC agree. Anything that is not exactly a one-key
+    wire-binary object with valid base64 is returned unchanged.
+    """
+    if not isinstance(v, dict) or len(v) != 1:
+        return v
+    b64 = v.get(WIRE_BINARY_KEY)
+    if not isinstance(b64, str):
+        return v
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError):
+        return v
+    if as_text:
+        return base64.b64encode(raw).decode("ascii")
+    return raw

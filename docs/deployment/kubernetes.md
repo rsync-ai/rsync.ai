@@ -86,7 +86,7 @@ with fresh secrets and empty volumes.
 | `RSYNC_CONNECTORS` | `postgresql,mysql,mongodb,aws-s3,gcs` | Which connector pods to run |
 | `RSYNC_DEMO` | `true` | The sample-data try-it path |
 | `RSYNC_NAMESPACE`, `RSYNC_RELEASE` | `rsync-ai`, `rsync-ai` | Where it installs. An upgrade of an earlier install that used `rsync`, `rsync` keeps that name. |
-| `RSYNC_STORAGE_CLASS` | cluster default | Required only when the cluster has no default |
+| `RSYNC_STORAGE_CLASS` | cluster default | Required only when the cluster has no default. On GKE, `standard` when the project's SSD quota (`SSD_TOTAL_GB`) is too small for the default `standard-rwo`: a refused volume is named, with the cloud's reason, when the install fails |
 | `RSYNC_IMAGE_REGISTRY`, `RSYNC_IMAGE_TAG`, `RSYNC_IMAGE_PULL_SECRET` | `ghcr.io/rsync-ai`, chart version, none | Mirror or private registry |
 | `RSYNC_KUBE_CONTEXT` | current context | Target a specific cluster |
 | `RSYNC_SIZE` | `auto` | `small`, `medium`, `large` or `custom`: memory limits, JVM heaps, Redis and Postgres pool sizes for the cluster (see **Server size** below) |

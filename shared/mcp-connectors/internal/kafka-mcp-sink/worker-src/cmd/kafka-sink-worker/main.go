@@ -815,7 +815,8 @@ func applyConsumerTransforms(ctx context.Context, pgDB *sql.DB, cfg *WorkerConfi
 
 	raw, err := loadConsumerTransformsRaw(ctx, pgDB, sm.PipelineID)
 	if err != nil {
-		return err
+		// The row is not at fault: the lanes hold for this, never dead-letter it.
+		return &controlPlaneFault{err: err}
 	}
 	if len(raw) == 0 {
 		return nil
@@ -835,7 +836,13 @@ func applyConsumerTransforms(ctx context.Context, pgDB *sql.DB, cfg *WorkerConfi
 		// This must stay rare: while the validator edited the cached chain in place, every
 		// message after the first took this path, a transform_definitions read per row.
 		consumerTransformsCache.Delete(strings.TrimSpace(sm.PipelineID))
-		if raw2, rErr := loadConsumerTransformsRaw(ctx, pgDB, sm.PipelineID); rErr == nil && len(raw2) > 0 {
+		raw2, rErr := loadConsumerTransformsRaw(ctx, pgDB, sm.PipelineID)
+		if rErr != nil {
+			// The fresh read never happened, so the validation error proves nothing
+			// about the row: hold like any control-plane outage.
+			return &controlPlaneFault{err: rErr}
+		}
+		if len(raw2) > 0 {
 			if c2, _, e2 := transforms.NormalizeAndValidate(raw2, sm.Table, transforms.NormalizeModeCDC); e2 == nil {
 				canonical = c2
 				err = nil
@@ -4701,7 +4708,12 @@ func main() {
 				// a no-op, matching the relational path). Fail-closed: never batch
 				// untransformed data (mirror the structured/relational transform gates).
 				if pgDB != nil {
-					if tErr := applyConsumerTransforms(ctx, pgDB, cfg, sm); tErr != nil {
+					if tErr := consumerTransformsOrHold(ctx, "cdc object-store consumer transform", sm.Table, func() error {
+						return applyConsumerTransforms(ctx, pgDB, cfg, sm)
+					}); tErr != nil {
+						if ctx.Err() != nil || isControlPlaneFault(tErr) {
+							return // shutdown or a failed-closed hold: offset stays uncommitted, nothing dead-lettered
+						}
 						atomic.AddUint64(&metrics.failed, 1)
 						metrics.setErr(tErr)
 						if dlqWriter != nil {
@@ -4749,7 +4761,12 @@ func main() {
 				opBefore := sm.CDCOp
 				admit := true
 				if pgDB != nil {
-					if tErr := applyConsumerTransforms(ctx, pgDB, cfg, sm); tErr != nil {
+					if tErr := consumerTransformsOrHold(ctx, "cdc relational consumer transform", sm.Table, func() error {
+						return applyConsumerTransforms(ctx, pgDB, cfg, sm)
+					}); tErr != nil {
+						if ctx.Err() != nil || isControlPlaneFault(tErr) {
+							return // shutdown or a failed-closed hold: offset stays uncommitted, nothing dead-lettered
+						}
 						if !dbBatcher.warehouse && opBefore != "d" && !cdcAppendMode(cfg) {
 							atomic.AddUint64(&metrics.failed, 1)
 							metrics.setErr(tErr)

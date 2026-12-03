@@ -37,11 +37,11 @@ from base_connector import (
 # instead of a per-connector map that drifts. Dev/test resolves it from the
 # public/ root (4 levels up: versions/v1.0.0 -> mysql -> database -> public).
 try:
-    from canonical_types import canonical_to_ddl, canonicalize_type  # noqa: E402
+    from canonical_types import canonical_to_ddl, canonicalize_type, unwrap_wire_binary  # noqa: E402
 except ImportError:  # pragma: no cover - dev/test path
     sys.path.insert(0, os.path.abspath(os.path.join(
         os.path.dirname(__file__), "..", "..", "..", "..")))
-    from canonical_types import canonical_to_ddl, canonicalize_type  # noqa: E402
+    from canonical_types import canonical_to_ddl, canonicalize_type, unwrap_wire_binary  # noqa: E402
 
 # Scope filter for a server-level connection (no database named): which
 # databases discovery and export may reach. Shipped the same way as
@@ -163,7 +163,10 @@ _DRIVER_PATTERN = _get_driver_pattern("mysql")
 
 
 def _canonical_mysql_type(t: Any) -> str:
-    """Coerce a MySQL DATA_TYPE string to canonical.
+    """Coerce a MySQL COLUMN_TYPE (or bare DATA_TYPE) string to canonical.
+
+    Pass COLUMN_TYPE when there is one: "bigint unsigned" is "decimal" (it
+    reaches 2^64-1, past int64), and DATA_TYPE drops the "unsigned".
 
     Delegates to the shared ``canonicalize_type`` authority (canonical_types.py,
     shipped into the image via ``COPY --from=shared``) so ingress uses the SAME
@@ -260,6 +263,10 @@ def _mysql_bind_value(v: Any, canonical_type: Optional[str] = None) -> Any:
     if v is None:
         return None
     ct = (canonical_type or "").strip().lower()
+    if isinstance(v, dict):
+        # A source's wire-binary object ({"__binary_base64__": ...}): the bytes
+        # for a binary column, base64 text for any other (canonical_types.py).
+        v = unwrap_wire_binary(v, as_text=ct not in ("", "binary"))
     if ct == "json":
         if isinstance(v, str):
             stripped = v.strip()
@@ -2173,10 +2180,11 @@ class MysqlMCPServer(DestinationLoadMixin, BaseMCPConnector):
                     placeholders = ",".join(["%s"] * len(table_names))
                     # COLUMN_TYPE carries the DECLARED type with its qualifier
                     # ("varchar(50)", "decimal(12,2)", "int unsigned"); DATA_TYPE is
-                    # the bare token ("varchar"). Both are needed: the bare one feeds
-                    # _canonical_mysql_type, the declared one is the only way the
-                    # orchestrator can see a narrowing WITHIN a canonical type
-                    # (VARCHAR(50)->VARCHAR(10) is "string"->"string").
+                    # the bare token ("varchar"). The declared one feeds
+                    # _canonical_mysql_type (only it says "unsigned") and is the only
+                    # way the orchestrator can see a narrowing WITHIN a canonical type
+                    # (VARCHAR(50)->VARCHAR(10) is "string"->"string"); the bare one
+                    # is the fallback when COLUMN_TYPE is missing.
                     q = (
                         "SELECT TABLE_NAME AS table_name, COLUMN_NAME AS name, DATA_TYPE AS data_type, "
                         "COLUMN_TYPE AS column_type, IS_NULLABLE AS is_nullable "
@@ -2199,7 +2207,9 @@ class MysqlMCPServer(DestinationLoadMixin, BaseMCPConnector):
                             "name": cr.get("name") or "",
                             # Canonical type for the generic pipeline;
                             # keep dialect string for debugging / UI.
-                            "type": _canonical_mysql_type(raw_dt),
+                            # From COLUMN_TYPE: DATA_TYPE drops "unsigned", and
+                            # BIGINT UNSIGNED needs it to canonicalize as decimal.
+                            "type": _canonical_mysql_type(cr.get("column_type") or raw_dt),
                             # Prefer the qualified declared type; fall back to the
                             # bare token if COLUMN_TYPE is unavailable.
                             "source_type": (cr.get("column_type") or raw_dt),

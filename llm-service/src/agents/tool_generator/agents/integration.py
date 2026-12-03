@@ -336,6 +336,19 @@ async def _try_spec_first(
     if contract is None:
         return None
     if not contract.can_generate:
+        # The caller gave a spec and nothing else to learn from, so the
+        # spec-required gate would refuse next with "without a machine-readable
+        # contract" — false: the spec was read. Name what it lacks instead.
+        if (request.openapi_spec or request.openapi_spec_url) and _requires_spec_gate(request, canonical_id):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"The OpenAPI spec for '{request.api_name}' was read, but a "
+                    f"connector cannot be built from it: {contract.refusal_reason}. "
+                    "A spec whose servers URL is relative or absent has no API host: "
+                    "pass the API's base URL as base_url (e.g. https://api.example.com/v1)."
+                ),
+            )
         logger.info(
             "spec-first: contract for %s not generatable (%s); falling through to agentic",
             canonical_id, contract.refusal_reason,

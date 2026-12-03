@@ -202,3 +202,45 @@ def test_the_chart_keeps_one_workspace(case):
         f"{case}: api-gateway {SINGLE_WORKSPACE}={got!r}, want {want!r}. Unset "
         "means multi-workspace (cloud)."
     )
+
+
+# SEC-M-07: the login limiter keys on the client IP. Self-host is not behind
+# Cloudflare, so the gateway must not trust CF-Connecting-IP, and it believes
+# X-Forwarded-For only from RSYNC_TRUSTED_PROXY_CIDRS. install.sh writes that
+# variable into .env for a proxied install; the compose must pass it through or
+# every user behind the proxy shares one bucket of 10 logins per 15 minutes.
+TRUST_CLOUDFLARE = "RSYNC_TRUST_CLOUDFLARE"
+TRUSTED_PROXIES = "RSYNC_TRUSTED_PROXY_CIDRS"
+
+
+def test_the_self_host_compose_trusts_no_forwarding_header_it_was_not_told_to():
+    gateway = _compose_env(SELF_HOST).get("api-gateway", {})
+    assert gateway.get(TRUST_CLOUDFLARE) == "false", (
+        f"{SELF_HOST} api-gateway: {TRUST_CLOUDFLARE}={gateway.get(TRUST_CLOUDFLARE)!r}, "
+        "want \"false\": without Cloudflare in front, CF-Connecting-IP is client-written."
+    )
+    assert TRUSTED_PROXIES in gateway, (
+        f"{SELF_HOST} api-gateway does not pass {TRUSTED_PROXIES}, so the value "
+        "install.sh writes for a proxied install never reaches the gateway."
+    )
+    assert _fallback(gateway[TRUSTED_PROXIES], TRUSTED_PROXIES) == "", (
+        f"{SELF_HOST} api-gateway: {TRUSTED_PROXIES} falls back to "
+        f"{_fallback(gateway[TRUSTED_PROXIES], TRUSTED_PROXIES)!r}; an empty .env must trust no proxy."
+    )
+
+
+TRUSTED_PROXY_CASES = {
+    "chart default": ([], "false", ""),
+    "operator names the ingress": (["--set", "apiGateway.trustedProxyCIDRs=10.8.0.0/14"], "false", "10.8.0.0/14"),
+}
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm not installed")
+@pytest.mark.parametrize("case", TRUSTED_PROXY_CASES)
+def test_the_chart_trusts_no_forwarding_header_it_was_not_told_to(case):
+    extra, want_cf, want_proxies = TRUSTED_PROXY_CASES[case]
+    gateway = _render(*extra)["api-gateway"]
+    assert (gateway.get(TRUST_CLOUDFLARE), gateway.get(TRUSTED_PROXIES)) == (want_cf, want_proxies), (
+        f"{case}: api-gateway renders {TRUST_CLOUDFLARE}={gateway.get(TRUST_CLOUDFLARE)!r} "
+        f"{TRUSTED_PROXIES}={gateway.get(TRUSTED_PROXIES)!r}, want {want_cf!r} {want_proxies!r}."
+    )

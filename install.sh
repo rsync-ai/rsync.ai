@@ -23,7 +23,7 @@ RSYNC_REPO="${RSYNC_REPO:-rsync-ai/rsync.ai}"
 # compose half and a "last publish" pointer on the image half, so the two halves
 # advance at different rates and a curl-pipe install is not reproducible. A tag
 # takes both halves from the same commit. Pass RSYNC_REF=main to track the branch.
-RSYNC_REF="${RSYNC_REF:-v0.3.0}"
+RSYNC_REF="${RSYNC_REF:-v0.3.1}"
 # The image tag that pairs with RSYNC_REF. Both halves of an install have to name
 # the same code: the compose file is fetched from RSYNC_REF, and the images that
 # compose file starts are pulled at this tag. Left independent they drift, and did
@@ -145,6 +145,10 @@ STACK_WAS_RUNNING=0
 COMPOSE_PROJECT=""
 API_HOST_PORT=""
 ENV_FILE=".env"
+# What a proxied install (ports on 127.0.0.1, TLS proxy on this host) trusts for
+# X-Forwarded-For: loopback, plus Docker's default bridge pool, which is where
+# the API sees a host-local proxy come from. See RSYNC_TRUSTED_PROXY_CIDRS in .env.
+RSYNC_PROXY_TRUST_DEFAULT="127.0.0.1/32,::1/128,172.16.0.0/12"
 # HOME is absent from exactly the environments setup_tty() exists to serve. A GCE
 # or cloud-init startup script, a systemd unit, a `docker run` without -e HOME and
 # most CI steps all run with it unset, and `set -u` (line 2) makes reading it there
@@ -381,7 +385,7 @@ generate_kms_key() {
 # The provider menu: OpenAI or any OpenAI-compatible endpoint, Ollama, or none.
 # $1 is LLM_PROVIDER lower-cased.
 prompt_llm_menu() {
-  local provider="$1" key_source
+  local provider="$1" key_source _llm_from_gemini=0
   key_source="$(printf '%s' "${OPENAI_API_KEY_SOURCE:-}" | tr '[:upper:]' '[:lower:]')"
   case "$key_source" in
     ""|env|gcp-metadata) ;;
@@ -404,12 +408,30 @@ prompt_llm_menu() {
       ;;
   esac
 
+  # A Gemini key and nothing else naming an endpoint. Gemini serves the OpenAI
+  # wire protocol at its own address, so the planner and the connector generator,
+  # which read only OPENAI_*, send the same key there; GEMINI_API_KEY itself,
+  # written by write_env, is what Ask rsync.ai offers. Before this, the key was
+  # never read: unattended, the install had no LLM at all. An OPENAI_API_KEY, an
+  # OPENAI_BASE_URL or a gcp-metadata source is the operator naming another one.
+  if [[ -n "${GEMINI_API_KEY:-}" && -z "${OPENAI_API_KEY:-}" && -z "${OPENAI_BASE_URL:-}" \
+    && -z "$key_source" && ( -z "$provider" || "$provider" == "openai" ) ]]; then
+    OPENAI_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai/"
+    OPENAI_API_KEY="$GEMINI_API_KEY"
+    LLM_MODEL="${LLM_MODEL:-gemini-2.5-flash}"
+    _llm_from_gemini=1
+  fi
+
   # LLM provider: OpenAI (cloud), Ollama (local, fully offline), or none yet.
   # An LLM is optional. Pipelines parse their intent without one, the Data
   # Explorer runs raw SQL without one, and existing connectors need none; the
   # features that do need a model answer "Set up an LLM first" until one is set.
   echo "  LLM provider:"
-  echo "    1) OpenAI  — cloud, needs an API key (best quality)"
+  if (( _llm_from_gemini )); then
+    echo "    1) Gemini  — cloud, the GEMINI_API_KEY you set (model ${LLM_MODEL})"
+  else
+    echo "    1) OpenAI  — cloud, needs an API key (best quality)"
+  fi
   echo "    2) Ollama  — local, fully offline, no key (one is started for you, model included)"
   echo "    3) None    — set up later; pipelines, raw SQL and existing connectors work without one"
   # Without a terminal, an OPENAI_API_KEY in the environment is a clear enough
@@ -453,7 +475,8 @@ prompt_llm_menu() {
     echo "    (or LLM_PROVIDER=ollama for a local model), then re-run this installer."
     if (( ! TTY_OK )) && [[ "${LLM_PROVIDER_EXPLICIT:-0}" != "1" ]]; then
       warn "No terminal and no OPENAI_API_KEY, so rsync.ai was installed without an LLM."
-      echo "  To install with one: OPENAI_API_KEY=sk-... bash, or LLM_PROVIDER=ollama bash"
+      echo "  To install with one: OPENAI_API_KEY=sk-... bash, GEMINI_API_KEY=... bash,"
+      echo "  or LLM_PROVIDER=ollama bash"
     fi
   elif [[ "${_llm_choice:-1}" == "2" ]]; then
     LLM_PROVIDER="ollama"
@@ -562,6 +585,8 @@ prompt_llm_menu() {
           error "  Empty key. Enter the key ${OPENAI_BASE_URL} expects."
         fi
       done
+    elif (( _llm_from_gemini )); then
+      info "Using GEMINI_API_KEY for every LLM feature, at Gemini's OpenAI-compatible endpoint (model ${LLM_MODEL})."
     else
       info "OPENAI_API_KEY already set in environment"
     fi
@@ -569,7 +594,9 @@ prompt_llm_menu() {
     # (Vertex AI google/gemini-2.5-flash, OpenRouter openai/gpt-4o), and asking it
     # for gpt-4o installs a stack whose every LLM call fails. Only the operator
     # knows the right name, so ask for it instead of defaulting.
-    if [[ -n "$OPENAI_BASE_URL" ]]; then
+    if (( _llm_from_gemini )); then
+      :  # LLM_MODEL was set with the endpoint above.
+    elif [[ -n "$OPENAI_BASE_URL" ]]; then
       require_llm_value LLM_MODEL "  Model name as ${OPENAI_BASE_URL} lists it: " \
         "LLM_PROVIDER=openai OPENAI_BASE_URL=${OPENAI_BASE_URL} LLM_MODEL=<model name> ..."
     else
@@ -655,7 +682,7 @@ require_llm_value() {
 # each: gitleaks' generic-api-key rule reads the next line's name as the key.
 clear_hosted_llm_settings() {
   local name
-  for name in OPENAI_API_KEY_SOURCE GROQ_API_KEY AZURE_OPENAI_ENDPOINT \
+  for name in OPENAI_API_KEY_SOURCE GROQ_API_KEY GEMINI_API_KEY AZURE_OPENAI_ENDPOINT \
     AZURE_OPENAI_API_KEY AZURE_OPENAI_API_VERSION AZURE_OPENAI_DEPLOYMENT; do
     printf -v "$name" '%s' ""
   done
@@ -687,7 +714,7 @@ prompt_env() {
     echo "  Recognised: OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_API_KEY_SOURCE, LLM_PROVIDER,"
     echo "              LLM_MODEL, OLLAMA_URL, GROQ_API_KEY, AZURE_OPENAI_ENDPOINT,"
     echo "              AZURE_OPENAI_API_KEY, AZURE_OPENAI_API_VERSION, AZURE_OPENAI_DEPLOYMENT,"
-    echo "              PUBLIC_HOST, RSYNC_VERSION"
+    echo "              GEMINI_API_KEY, PUBLIC_HOST, RSYNC_VERSION"
     echo ""
   fi
 
@@ -715,6 +742,7 @@ prompt_env() {
   ask PUBLIC_HOST "  Your domain or server IP (default: localhost): " "${PUBLIC_HOST:-localhost}"
 
   RSYNC_BIND_ADDR="127.0.0.1"
+  RSYNC_TRUSTED_PROXY_CIDRS=""
   if [[ "$PUBLIC_HOST" == "localhost" ]]; then
     PUBLIC_URL="http://localhost:5001"
     PUBLIC_WS_URL="ws://localhost:5001/ws"
@@ -733,6 +761,7 @@ prompt_env() {
       PUBLIC_URL="https://${PUBLIC_HOST}"
       PUBLIC_WS_URL="wss://${PUBLIC_HOST}/ws"
       NEXTAUTH_URL="https://${PUBLIC_HOST}"
+      RSYNC_TRUSTED_PROXY_CIDRS="${RSYNC_PROXY_TRUST_DEFAULT}"
       info "Ports stay on 127.0.0.1. Point your proxy at 127.0.0.1:3000 (UI) and 127.0.0.1:5001 (API)."
     else
       RSYNC_BIND_ADDR="0.0.0.0"
@@ -851,6 +880,13 @@ RSYNC_COOKIE_SECURE=${RSYNC_COOKIE_SECURE}
 # host); 0.0.0.0 publishes them to the network, which a server install needs if
 # nothing is proxying in front. Changing this needs a restart, not just a reload.
 RSYNC_BIND_ADDR=${RSYNC_BIND_ADDR}
+# Addresses whose X-Forwarded-For the API believes. The login limiter counts
+# attempts per client IP, so a header any client can write must not decide it.
+# Empty = believe no proxy: right when the ports are published directly. Behind
+# a proxy on this host the API sees the proxy through Docker's bridge, so this
+# names loopback + the bridge range. Never widen it while RSYNC_BIND_ADDR is
+# 0.0.0.0: then anyone on those networks could pick their own limiter key.
+RSYNC_TRUSTED_PROXY_CIDRS=${RSYNC_TRUSTED_PROXY_CIDRS:-}
 
 # ── Admin ─────────────────────────────────────────────────────────────────────
 # There is no admin setting. The first account created in the UI becomes the
@@ -869,6 +905,9 @@ OPENAI_BASE_URL=${OPENAI_BASE_URL}
 # OPENAI_API_KEY, renewed before its hour runs out. Only used when OPENAI_BASE_URL
 # is an https://*.googleapis.com endpoint (Vertex AI).
 OPENAI_API_KEY_SOURCE=${OPENAI_API_KEY_SOURCE:-}
+# Gemini for Ask rsync.ai. Given alone, it is also every other LLM caller's key:
+# OPENAI_BASE_URL is then Gemini's OpenAI-compatible endpoint.
+GEMINI_API_KEY=${GEMINI_API_KEY:-}
 # LLM_PROVIDER=groq
 GROQ_API_KEY=${GROQ_API_KEY:-}
 # LLM_PROVIDER=azure. The key falls back to OPENAI_API_KEY, the deployment to
@@ -2136,6 +2175,17 @@ main() {
     NEXTAUTH_URL="${NEXTAUTH_URL:-http://localhost:3000}"
     # wait_healthy's public-URL probe keys on this; it is written by write_env.
     RSYNC_BIND_ADDR="$(env_value RSYNC_BIND_ADDR)"
+    # v0.3.1 stopped the API believing every X-Forwarded-For (a forged one gave
+    # each login attempt a fresh limiter bucket). A .env written before then has
+    # no RSYNC_TRUSTED_PROXY_CIDRS line. For a proxied install (loopback ports,
+    # https URL) that would put every user behind the proxy in ONE bucket of 10
+    # logins per 15 minutes, so add the proxy range once; a direct install needs
+    # nothing. An existing line, even an empty one, is the operator's and stays.
+    if ! grep -qE '^[[:space:]]*(export[[:space:]]+)?RSYNC_TRUSTED_PROXY_CIDRS=' "${INSTALL_DIR}/${ENV_FILE}" \
+       && [[ "${RSYNC_BIND_ADDR:-127.0.0.1}" == "127.0.0.1" && "${NEXTAUTH_URL}" == https://* ]]; then
+      set_env_value RSYNC_TRUSTED_PROXY_CIDRS "${RSYNC_PROXY_TRUST_DEFAULT}"
+      warn "Added RSYNC_TRUSTED_PROXY_CIDRS (loopback + Docker bridge) so the login limiter sees each client behind your proxy."
+    fi
     # Backfill INTERNAL_SERVICE_SECRET into .env files created before it existed
     # (its absence 503s internal OAuth-refresh). Keep any existing value, however
     # it is written (`export` included); fill an empty line where it stands.

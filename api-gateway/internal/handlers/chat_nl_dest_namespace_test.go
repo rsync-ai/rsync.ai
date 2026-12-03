@@ -26,6 +26,8 @@ func TestParseDestinationNamespaceIntent(t *testing.T) {
 		{"keyword with no name", "sync postgres to mysql database", ""},
 		// Filler words and names that would need quoting are dropped.
 		{"filler word", "sync postgres into database the", ""},
+		// v0.3.1: the word after the keyword is a preposition, not a name.
+		{"function word", "Stream CDC from postgresql to postgresql. Sync the accounts table into the warehouse database in us-east", ""},
 		{"bad characters token", "Yes destination_namespace=a-b", ""},
 		{"no destination", "sync postgres to mongodb", ""},
 	}

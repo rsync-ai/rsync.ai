@@ -394,6 +394,53 @@ def _scrub_secrets(text: str, *secrets: str) -> str:
     return out
 
 
+def _secret_literals(cfg: Dict[str, Any], args: Dict[str, Any]) -> Tuple[str, ...]:
+    """The secret VALUES a start request carries, read before externalize_secrets
+    swaps them for ${file:...} references. Kafka Connect resolves those references,
+    so an echoed error quotes the literal: scrubbing by the post-externalization
+    config misses it."""
+    vals = [v for k, v in cfg.items() if _is_secret_kv(k, v)]
+    vals += [args.get("db_password"), args.get("password"), cfg.get("database.user")]
+    return tuple(str(v) for v in vals if v)
+
+
+_REASON_MAX = 500
+
+
+def _kafka_connect_reason(r: Any, *secrets: Any) -> str:
+    """Kafka Connect's own reason for a refused request, fit for an error message:
+    the JSON `message` (else the raw body), every secret the request carried and any
+    URI userinfo masked, whitespace collapsed, cut to _REASON_MAX characters. "" when
+    the body says nothing."""
+    text = ""
+    try:
+        body = r.json()
+        if isinstance(body, dict):
+            text = str(body.get("message") or "")
+    except Exception:  # noqa: BLE001 — a non-JSON body falls back to its text
+        text = ""
+    if not text:
+        text = str(getattr(r, "text", "") or "")
+    # Scrub before cutting, so a secret straddling the cut is still masked whole.
+    text = " ".join(_mask_uri_credentials(_scrub_secrets(text, *secrets)).split())
+    if len(text) > _REASON_MAX:
+        text = text[: _REASON_MAX - 1] + "…"
+    return text
+
+
+def _refusal(what: str, r: Any, *secrets: Any) -> str:
+    """`<what>: HTTP <code>: <Kafka Connect's reason>` — the status code alone told
+    the user nothing (v0.3.0 release test: "debezium start failed: create failed:
+    HTTP 400")."""
+    reason = _kafka_connect_reason(r, *secrets)
+    return f"{what}: HTTP {r.status_code}" + (f": {reason}" if reason else "")
+
+
+def _safe_body(r: Any, *secrets: Any) -> str:
+    """The refused request's raw body for the `body` field, scrubbed, then cut."""
+    return _mask_uri_credentials(_scrub_secrets(str(getattr(r, "text", "") or ""), *secrets))[:2000]
+
+
 # ── Secret externalization via Kafka Connect FileConfigProvider ──────────────
 # When DEBEZIUM_SECRETS_DIR is set (to a volume shared with the kafka-connect
 # worker), we move secret VALUES out of the connector config into a per-connector
@@ -1677,7 +1724,7 @@ class DebeziumConnector:
                 cleanup_secret_file(connector_name)
                 sweep_orphan_secret_files(self)
                 return {"success": True, "connector_name": connector_name, "message": "already absent"}
-            return {"success": False, "connector_name": connector_name, "error": f"delete failed: HTTP {r.status_code}", "body": r.text[:2000]}
+            return {"success": False, "connector_name": connector_name, "error": _refusal("delete failed", r), "body": _safe_body(r)}
 
     def debezium_start_sync(self, args: Dict[str, Any]) -> Dict[str, Any]:
         connector_name, cfg, kafka_topic = self._build_config(args)
@@ -1705,6 +1752,7 @@ class DebeziumConnector:
         # they never land in the Kafka config topic / REST config dump. No-op (inline)
         # when DEBEZIUM_SECRETS_DIR is unset. Must run BEFORE the POST so the file
         # exists when Kafka Connect resolves the references at task start.
+        secrets = _secret_literals(cfg, args)
         try:
             cfg = externalize_secrets(connector_name, cfg)
         except SecretExternalizationError as e:
@@ -1758,7 +1806,11 @@ class DebeziumConnector:
                     message = "connector already running with identical config (no-op)"
                 else:
                     u = client.put(f"{url}/connectors/{connector_name}/config", json=cfg)
-                    u.raise_for_status()
+                    if not (200 <= u.status_code < 300):
+                        # Returned, not raised: a raise became an HTTP 500 carrying
+                        # only httpx's status line, and the reason was lost.
+                        return {"success": False, "connector_name": connector_name,
+                                "error": _refusal("config update failed", u, *secrets), "body": _safe_body(u, *secrets)}
                     message = "updated existing connector (server.id preserved)"
                 # A Stop parks the connector in STOPPED (a Pause in PAUSED) with its
                 # offsets; a config PUT keeps that target state. Start has to resume
@@ -1779,13 +1831,13 @@ class DebeziumConnector:
                     **_incr_info,
                 }
 
-            # Scrub any secret literal from the echoed upstream body — a Kafka Connect
-            # validation error can quote submitted config values back. Cover both the
-            # relational database.password and any URI-embedded credential (MongoDB's
-            # mongodb.connection.string carries the password in its userinfo).
-            safe_body = _scrub_secrets(r.text[:2000], cfg.get("database.password"), cfg.get("database.user"))
-            safe_body = _mask_uri_credentials(safe_body)
-            return {"success": False, "connector_name": connector_name, "error": f"create failed: HTTP {r.status_code}", "body": safe_body}
+            # Scrub every secret literal from the echoed upstream body and reason — a
+            # Kafka Connect validation error can quote submitted config values back.
+            # `secrets` holds the literals read before externalization (scrubbing by
+            # cfg missed them once cfg held ${file:...} refs), and URI userinfo is
+            # masked too (MongoDB's mongodb.connection.string carries the password).
+            return {"success": False, "connector_name": connector_name,
+                    "error": _refusal("create failed", r, *secrets), "body": _safe_body(r, *secrets)}
 
 
 def _parked_state(client: Any, url: str, connector_name: str) -> str:
@@ -1809,7 +1861,8 @@ def _resume_parked(client: Any, url: str, connector_name: str, state: str) -> Tu
         return "", ""
     r = client.put(f"{url}/connectors/{connector_name}/resume")
     if not (200 <= r.status_code < 300):
-        return "", f"connector {connector_name} is {state} and kafka connect refused to resume it (HTTP {r.status_code})"
+        reason = _kafka_connect_reason(r)
+        return "", f"connector {connector_name} is {state} and kafka connect refused to resume it (HTTP {r.status_code})" + (f": {reason}" if reason else "")
     return state.lower(), ""
 
 

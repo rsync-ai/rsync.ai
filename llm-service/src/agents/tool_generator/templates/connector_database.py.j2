@@ -35,9 +35,12 @@ from base_connector import (
 # canonical types so the destination provisions correct columns instead of
 # falling back to all-TEXT. Identity fallback keeps offline/dev from crashing.
 try:
-    from canonical_types import UNCONSTRAINED_NUMERIC, canonicalize_type, canonical_to_ddl  # type: ignore
+    from canonical_types import UNCONSTRAINED_NUMERIC, canonicalize_type, canonical_to_ddl, unwrap_wire_binary  # type: ignore
 except Exception:  # pragma: no cover
     UNCONSTRAINED_NUMERIC = "numeric"
+
+    def unwrap_wire_binary(v, *, as_text=False):  # type: ignore
+        return v
 
     def canonicalize_type(t, *, dialect=None, scale=None, precision=None):  # type: ignore
         return t if isinstance(t, str) else "string"
@@ -361,6 +364,12 @@ def _mysql_bind_value(v: Any, canonical_type: Optional[str] = None) -> Any:
     if v is None:
         return None
     ct = (canonical_type or "").strip().lower()
+    if isinstance(v, dict):
+        # A source's wire-binary object ({"__binary_base64__": ...}). This binder
+        # serves the SQL Server paths, whose canonical binary column is text, so it
+        # gets the base64 text (the form the CDC path writes), never the object's
+        # JSON (canonical_types.py). Same fix as the hand-curated sqlserver connector.
+        v = unwrap_wire_binary(v, as_text=True)
     if ct == "json":
         if isinstance(v, str):
             stripped = v.strip()
@@ -398,6 +407,38 @@ def _mysql_bind_value(v: Any, canonical_type: Optional[str] = None) -> Any:
         except (TypeError, ValueError):
             return str(v)
     return v
+
+
+_DRIVER_APPENDICES = (", full error:", ", Topology Description:")
+
+
+def _driver_error_text(e: Exception, limit: int = 500) -> str:
+    """An exception's message without the dump a NoSQL driver appends to ``str(e)``.
+
+    pymongo's ``str()`` of an OperationFailure ends in the whole server reply, of a
+    ServerSelectionTimeoutError in the whole topology description, and of a
+    BulkWriteError in the reply listing each rejected document (``op``): row
+    values. So: the server's ``errmsg``; for a bulk write only the error count and
+    the first error's code; else the text before the appendix. A SQL driver's
+    message has no appendix and passes through (bounded)."""
+    details = getattr(e, "details", None)
+    if isinstance(details, dict):
+        write_errors = details.get("writeErrors")
+        if isinstance(write_errors, list) and write_errors:
+            first = write_errors[0] if isinstance(write_errors[0], dict) else {}
+            return f"{len(write_errors)} write error(s); first: MongoDB code {first.get('code')}"[:limit]
+        if details.get("errmsg"):
+            return str(details["errmsg"])[:limit]
+    text = str(e)
+    for marker in _DRIVER_APPENDICES:
+        cut = text.find(marker)
+        if cut != -1:
+            text = text[:cut]
+    return text[:limit]
+
+
+_AUTH_FAILED_MESSAGE = ("Authentication failed: check the username, password and "
+                        "authSource (MongoDB AuthenticationFailed)")
 
 
 class {{ spec.class_name }}(BaseMCPConnector):
@@ -1623,7 +1664,10 @@ class {{ spec.class_name }}(BaseMCPConnector):
             
             return {"success": True, "message": "Connection successful"}
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            if self.driver_pattern.get("is_nosql") and getattr(e, "code", None) == 18:
+                # MongoDB AuthenticationFailed: named, in words the healer's auth rule matches.
+                return {"success": False, "error_code": "auth_failed", "error": _AUTH_FAILED_MESSAGE}
+            return {"success": False, "error": _driver_error_text(e)}
         finally:
             if conn:
                 try:
@@ -1767,7 +1811,7 @@ class {{ spec.class_name }}(BaseMCPConnector):
                 
         except Exception as e:
             result["overall_status"] = "failed"
-            add_warning("connection_error", "error", f"Schema discovery failed: {str(e)}", subsystem="tables")
+            add_warning("connection_error", "error", f"Schema discovery failed: {_driver_error_text(e)}", subsystem="tables")
             result["discovery_duration_ms"] = int(time.time() * 1000) - start_time_ms
             return result
         finally:
@@ -1871,9 +1915,14 @@ class {{ spec.class_name }}(BaseMCPConnector):
                         if not tname or tname not in by_name:
                             continue
                         _raw_dt = cr.get("data_type") or ""
+                        _decl = str(cr.get("column_type") or "")
                         col_obj = {
                             "name": cr.get("name") or "",
-                            "type": _raw_dt,
+                            # DATA_TYPE drops "unsigned", and BIGINT UNSIGNED reaches
+                            # 2^64-1, past int64: keep the declared type for it so
+                            # canonicalize_type makes it decimal, not integer.
+                            "type": (_decl if _raw_dt.lower() == "bigint"
+                                     and "unsigned" in _decl.lower().split() else _raw_dt),
                             # Prefer the qualified declared type; fall back to the
                             # bare token if COLUMN_TYPE is unavailable.
                             "source_type": (cr.get("column_type") or _raw_dt),
@@ -3463,7 +3512,7 @@ class {{ spec.class_name }}(BaseMCPConnector):
             return result
 
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": _driver_error_text(e)}
         finally:
             if conn:
                 try:
@@ -3892,7 +3941,7 @@ class {{ spec.class_name }}(BaseMCPConnector):
                     conn.rollback()
                 except:
                     pass
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": _driver_error_text(e)}
         finally:
             if conn:
                 try:
@@ -4205,7 +4254,7 @@ class {{ spec.class_name }}(BaseMCPConnector):
                     conn.rollback()
                 except:
                     pass
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": _driver_error_text(e)}
         finally:
             if conn:
                 try:
@@ -4368,7 +4417,7 @@ class {{ spec.class_name }}(BaseMCPConnector):
                     conn.rollback()
                 except:
                     pass
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": _driver_error_text(e)}
         finally:
             if conn:
                 try:
@@ -5404,7 +5453,7 @@ class {{ spec.class_name }}(BaseMCPConnector):
                 offsets.append({"topic": str(topic), "partition": int(part), "offset": int(off)})
             return {"success": True, "offsets": offsets}
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": _driver_error_text(e)}
         finally:
             if conn:
                 try:
@@ -5575,7 +5624,7 @@ def create_http_app():
             result = await asyncio.to_thread(_handle)
             return result
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise HTTPException(status_code=500, detail=_driver_error_text(e))
     
     @app.post("/invoke/{tool_name}")
     async def invoke_tool(tool_name: str, params: Optional[dict] = None):
@@ -5602,7 +5651,7 @@ def create_http_app():
         except HTTPException:
             raise
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise HTTPException(status_code=500, detail=_driver_error_text(e))
     
     @app.get("/capabilities")
     async def api_get_capabilities():

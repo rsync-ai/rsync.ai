@@ -395,6 +395,10 @@ func (h *PIIHandler) TriggerScan(c *gin.Context) {
 		IncludeML    bool     `json:"include_ml"`
 	}
 
+	// The role before the body (TestARoleGateRunsBeforeTheBodyIsRead).
+	if _, ok := requireWorkspaceRole(c, security.WSMember); !ok {
+		return
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respondError(c, http.StatusBadRequest, "invalid_request", "Invalid request payload", err)
 		return
@@ -963,6 +967,10 @@ func (h *PIIHandler) CreateApproval(c *gin.Context) {
 		Justification string             `json:"justification"`
 	}
 
+	// The role before the body (TestARoleGateRunsBeforeTheBodyIsRead).
+	if _, ok := requireWorkspaceRole(c, security.WSMember); !ok {
+		return
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respondError(c, http.StatusBadRequest, "invalid_request", "Invalid request payload", err)
 		return
@@ -1154,11 +1162,12 @@ func (h *PIIHandler) CreatePolicy(c *gin.Context) {
 		Priority     int     `json:"priority"`
 	}
 
-	if err := c.ShouldBindJSON(&req); err != nil {
-		respondError(c, http.StatusBadRequest, "invalid_request", "Invalid request payload", err)
+	// The role before the body (TestARoleGateRunsBeforeTheBodyIsRead).
+	if _, ok := requireWorkspaceRole(c, security.WSMember); !ok {
 		return
 	}
-	if _, ok := requireWorkspaceRole(c, security.WSMember); !ok {
+	if err := c.ShouldBindJSON(&req); err != nil {
+		respondError(c, http.StatusBadRequest, "invalid_request", "Invalid request payload", err)
 		return
 	}
 	wsID := activeWorkspaceID(c)
@@ -1350,11 +1359,12 @@ func (h *PIIHandler) CreateHashFunction(c *gin.Context) {
 		Reversible  bool                   `json:"reversible"`
 	}
 
-	if err := c.ShouldBindJSON(&req); err != nil {
-		respondError(c, http.StatusBadRequest, "invalid_request", "Invalid request payload", err)
+	// The role before the body (TestARoleGateRunsBeforeTheBodyIsRead).
+	if _, ok := requireWorkspaceRole(c, security.WSMember); !ok {
 		return
 	}
-	if _, ok := requireWorkspaceRole(c, security.WSMember); !ok {
+	if err := c.ShouldBindJSON(&req); err != nil {
+		respondError(c, http.StatusBadRequest, "invalid_request", "Invalid request payload", err)
 		return
 	}
 	wsID := activeWorkspaceID(c)

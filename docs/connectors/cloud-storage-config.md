@@ -71,28 +71,31 @@ Internal MinIO is env-driven infra used **only** for claim-check overflow (reach
 A user `aws-s3`/`gcs`/`azure-blob` connection is **connection-record-driven**. They share the S3
 protocol, so isolation must come from config provenance + an explicit guard — not the wire.
 
-**Current guarantees (verified):**
-- Internal `minio` is not user-selectable: `_INTERNAL_ONLY_CONNECTORS = {debezium, kafka-mcp-sink, minio}`
-  (`llm-service/src/agents/tool_generator/agents/integration.py:37`), filtered in `api-gateway tools.go:1426`.
-- `aws-s3` never reads `MINIO_*` env — its only env fallback is `AWS_S3_*`
-  (`.../aws-s3/versions/v1.0.0/connector.py:86-89`).
-- Claim-check staging is fail-closed to `minio-mcp` with a bucket allow-list (`claimcheck_url.go:49-81`).
-
-**Gap (verified):** `endpoint_url` is taken verbatim with no host check
-(`.../aws-s3/versions/v1.0.0/connector.py:100,113-121`). Nothing stops a user from *typing*
-`http://rsync-ai-minio:9000` as their `endpoint_url`.
-
-**Required guards (Phase 2, shared across all three providers):**
-1. **Endpoint deny-guard** in the shared client builder: reject any `endpoint_url` whose host
-   matches the internal staging host/alias — `rsync-ai-minio`, `minio`, `minio-mcp`, and the
-   resolved host of `MINIO_ENDPOINT_URL`. **Fail closed** with a clear error.
-   - *Nuance — do not over-block:* this is a self-hostable product; users legitimately point
-     `aws-s3` at their own MinIO/R2/S3-compatible store on a private IP. So deny the **rsync-internal**
-     host/alias specifically. A broader RFC1918/loopback denial is a **hosted-only toggle**
-     (on for `app.rsync.ai`, off for self-host).
-2. **No `MINIO_*` in public storage MCP container env** + a contract test asserting the connector
-   never reads `MINIO_*` (locks the env fallback to `AWS_S3_*`/`GCS_*`/`AZURE_*` only).
-3. Keep the existing internal-only creation-reject + claim-check fail-closed.
+**Current guarantees (verified 2026-12-03 against the code):**
+- **Endpoint deny-guard, in every client builder.** `assert_external_endpoint`
+  (`shared/mcp-connectors/public/rsync_protocol/storage_safety.py:92`), reached through the shared
+  `_assert_safe_endpoint` (`rsync_protocol/object_storage_source.py:88`), runs before any client is
+  built: `aws-s3` `connector.py:108,318,886,960`, `gcs` `:103`, `azure-blob` `:107`, and the shared
+  source paths (`object_storage_source.py:258,317`). It **fails closed** on the rsync-internal hosts —
+  `rsync-ai-minio`, `minio`, `minio-mcp`, the host of `MINIO_ENDPOINT_URL`, and any host listed in
+  `STORAGE_INTERNAL_MINIO_HOSTS`. An empty endpoint means the provider's own cloud and always passes.
+  - *Deliberately not over-blocking:* users legitimately point `aws-s3` at their own MinIO/R2/S3-compatible
+    store on a private IP, so only the rsync-internal hosts are denied by default. The broader
+    private/loopback/link-local denial is the hardened mode `STORAGE_DENY_PRIVATE_ENDPOINTS=true` —
+    **off unless set**; no shipped compose file or Helm value sets it.
+- **No `MINIO_*` in the storage connectors.** `aws-s3`'s only env fallback is `AWS_S3_*`
+  (`storage/aws-s3/versions/v1.0.0/connector.py:93-96`); a contract test per provider
+  (`test_inv1_isolation.py` in each of `aws-s3`, `gcs`, `azure-blob`) fails if one reads `MINIO_*`
+  or if the guard stops denying the internal hosts.
+- **Internal `minio` is not user-selectable.** Its metadata is `"internal": true`
+  (`shared/mcp-connectors/internal/minio/versions/v1.0.0/metadata.json:8`); api-gateway refuses to
+  create, read or update such a connection without internal access (`isInternalConnectorType`,
+  `api-gateway/internal/handlers/connections.go:84`, enforced at `:862` on create). The generator
+  refuses the internal ids too (`_INTERNAL_ONLY_CONNECTORS`,
+  `llm-service/src/agents/tool_generator/agents/integration.py:50`, checked at `:400`; Go side
+  `protectedConnectorIDs`, `api-gateway/internal/handlers/connector_generator.go:179`).
+- **Claim-check staging is fail-closed to `minio-mcp`** with a bucket allow-list
+  (`validateClaimCheckURL`, `kafka-sink-worker/claimcheck_url.go:49-81`).
 
 ---
 

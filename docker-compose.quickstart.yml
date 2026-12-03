@@ -1647,6 +1647,11 @@ services:
       # attacker-controllable. Disable Cloudflare client-IP trust here; cloud
       # leaves this unset => enabled. See trustCloudflareClientIP() in api-gateway.
       RSYNC_TRUST_CLOUDFLARE: "false"
+      # SEC-M-07: with Cloudflare trust off, the gateway believes no forwarding
+      # header unless this names the proxy in front (configureClientIPTrust in
+      # api-gateway/cmd/server/main.go). install.sh writes it for its "TLS proxy"
+      # answer; empty = client IP is the TCP peer.
+      RSYNC_TRUSTED_PROXY_CIDRS: ${RSYNC_TRUSTED_PROXY_CIDRS:-}
       # This stack ships no OTLP collector to export spans to.
       # LoadTelemetryConfig defaults this to true (cloud runs
       # one), and until now InitTracerWithConfig ignored the flag entirely, so

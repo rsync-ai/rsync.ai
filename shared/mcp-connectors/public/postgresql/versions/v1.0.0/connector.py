@@ -46,11 +46,11 @@ except Exception:
 # `COPY --from=shared canonical_types.py` (see Dockerfile). Dev/test resolves it
 # from the public/ root (postgresql lives at public/postgresql/... -> 3 levels up).
 try:
-    from canonical_types import UNCONSTRAINED_NUMERIC, canonical_to_ddl, canonicalize_type  # noqa: E402
+    from canonical_types import UNCONSTRAINED_NUMERIC, canonical_to_ddl, canonicalize_type, unwrap_wire_binary  # noqa: E402
 except ImportError:  # pragma: no cover - dev/test path
     sys.path.insert(0, os.path.abspath(os.path.join(
         os.path.dirname(__file__), "..", "..", "..")))
-    from canonical_types import UNCONSTRAINED_NUMERIC, canonical_to_ddl, canonicalize_type  # noqa: E402
+    from canonical_types import UNCONSTRAINED_NUMERIC, canonical_to_ddl, canonicalize_type, unwrap_wire_binary  # noqa: E402
 
 # Stable batch paging for SQL sources (KI-DB-BATCH-PAGING-CAN-SKIP-ROWS),
 # shipped into the image via `COPY --from=shared sql_paging.py` (see
@@ -338,6 +338,10 @@ def _pg_bind_value(v: Any, canonical_type: Optional[str] = None) -> Any:
     if v is None:
         return None
     ct = (canonical_type or "").strip().lower()
+    if isinstance(v, dict):
+        # A source's wire-binary object ({"__binary_base64__": ...}): the bytes
+        # for a binary column, base64 text for any other (canonical_types.py).
+        v = unwrap_wire_binary(v, as_text=ct not in ("", "binary"))
     if ct == "json":
         # JSONB rejects empty strings. Coerce to NULL so the pipeline
         # doesn't fail on Shopify GraphQL fields that emit "" for

@@ -12,6 +12,55 @@ All notable changes to rsync.ai are documented in this file.
 Changes since the last release. They move under a version heading when that version
 is tagged.
 
+Fixes only, from testing v0.3.0 on a fresh VM and a GKE cluster. No new features, no
+migration. Upgrade in place: re-run `install.sh` (or `helm upgrade`) at v0.3.1.
+
+### 🔒 Security
+- **A forged `X-Forwarded-For` no longer resets the sign-in rate limit.** The API trusts
+  a forwarding header only from `RSYNC_TRUSTED_PROXY_CIDRS`; empty means the TCP peer.
+  When you tell `install.sh` a TLS proxy sits in front, it sets loopback plus the Docker
+  bridge, which covers a proxy on the same host. In Helm the value is
+  `apiGateway.trustedProxyCIDRs`. v0.3.0 believed every proxy, so a rotating header got a
+  fresh 10-attempts-per-15-minutes bucket.
+- **A viewer's connection or PII write is refused with 403 before its body is read.** It
+  used to get a 400 that listed the request's required fields.
+
+### 🐛 Fixed
+- **A chat pipeline writes the table you named.** "the accounts table in Shop" no longer
+  writes to a table called `in`. The table is read from within one sentence, and words such
+  as `in`, `on` and `of` are skipped. A CDC sink restart now pins the same table as the run;
+  before, it wrote changes under the source table's name.
+- **A batch copy writes binary columns as bytes.** The Postgres, MySQL, SQL Server, Oracle,
+  Snowflake and ClickHouse destinations decode the source's binary encoding. v0.3.0 stored
+  its JSON text, so a BYTEA column held `{"__binary_base64__": …}`. Databricks, Redshift,
+  BigQuery, MongoDB and object-store destinations are not fixed yet.
+- **A MySQL `BIGINT UNSIGNED` column copies whole** as a decimal. v0.3.0 made it `BIGINT`,
+  so every row of a table holding an id above 2^63-1 went to the dead-letter queue. Batch
+  only; MySQL CDC is not fixed yet.
+- **Restarting the platform database no longer dead-letters CDC rows.** If the read of a
+  pipeline's transform rules fails, the sink holds the offsets and retries for 300 s, then
+  fails closed. Before, each row that arrived during the outage went to the dead-letter queue.
+- **A manual run is no longer refused with `EMPTY_CATALOG`** when the source lists its
+  tables without a schema (the sample data does). The pre-run check now matches
+  `public.customers` to `customers`, as the run does.
+- **A refused CDC start says why.** A Kafka Connect error now carries its reason, with
+  secrets scrubbed, not just `HTTP 400`.
+- **A wrong MongoDB password returns `auth_failed`**, not the driver's raw server reply.
+  A refused bulk write no longer quotes the document.
+- **A Gemini key alone is enough.** `install.sh` given only `GEMINI_API_KEY` points the
+  planner and the connector generator at Gemini's OpenAI-compatible endpoint and writes the
+  key for Ask. v0.3.0 ignored it and installed with no model.
+- **Generating a connector from a spec URL works when the spec's server URL is relative**
+  (`servers: [{url: /api/v3}]`). The URL now resolves against the spec's host. A pasted spec
+  with no host is refused, and the error names `base_url`.
+- **`install-k8s.sh` names a volume claim the cluster won't create**, with its reason, and
+  says how to fix it. It used to fail after 15 minutes with helm's `context deadline
+  exceeded`.
+
+### 📝 Docs
+- `docs/connectors/cloud-storage-config.md` §3 describes the storage-isolation guard
+  that ships.
+
 ## [0.3.0] - 2026-12-01
 
 Everything since v0.2.0. The AI connector generator, the one part v0.2.0 left out, now
