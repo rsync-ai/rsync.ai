@@ -838,6 +838,20 @@ func CreateConnection(c *gin.Context) {
 	requestStart := time.Now()
 	traceID := getTraceID(c)
 
+	userID, ok := resolveUserID(c)
+	if !ok {
+		return
+	}
+
+	// RBAC: creating a connection is a MUTATION; viewers are read-only. Require
+	// at least `member` in the active workspace (mirrors UpdateConnection /
+	// DeleteConnection and the roles.ts capability matrix). Before the body is
+	// read: a caller with no right to the endpoint gets the refusal, not the
+	// form's validation errors (TestARoleGateRunsBeforeTheBodyIsRead).
+	if _, ok := requireWorkspaceRole(c, security.WSMember); !ok {
+		return
+	}
+
 	var req CreateConnectionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		log.WithError(err).WithField("trace_id", traceID).Warn("CreateConnection bind JSON failed")
@@ -865,19 +879,6 @@ func CreateConnection(c *gin.Context) {
 			"message":  "This connector is internal-only and cannot be used from the UI",
 			"trace_id": traceID,
 		})
-		return
-	}
-
-	userID, ok := resolveUserID(c)
-	if !ok {
-		return
-	}
-
-	// RBAC: creating a connection is a MUTATION; viewers are read-only. Require
-	// at least `member` in the active workspace (mirrors UpdateConnection /
-	// DeleteConnection and the roles.ts capability matrix). Fail-fast before any
-	// encryption or DB side effects.
-	if _, ok := requireWorkspaceRole(c, security.WSMember); !ok {
 		return
 	}
 
@@ -1229,6 +1230,11 @@ func UpdateConnection(c *gin.Context) {
 	}
 	userID, ok := resolveUserID(c)
 	if !ok {
+		return
+	}
+	// The role first, before the body: requireResourceRole below checks the same
+	// role once the connection is found (TestARoleGateRunsBeforeTheBodyIsRead).
+	if _, ok := requireWorkspaceRole(c, security.WSMember); !ok {
 		return
 	}
 

@@ -297,6 +297,12 @@ func classifyDestFault(err error) destFault {
 	if err == nil {
 		return faultUnclassified
 	}
+	// A failed read of the platform's own database is an outage whatever its text:
+	// no destination judged the row (control_plane_fault.go). Ahead of the data
+	// markers, since the platform refusing its own query is not the row's fault.
+	if isControlPlaneFault(err) {
+		return faultInfra
+	}
 	low := strings.ToLower(err.Error())
 	// Data faults win. See the asymmetry note at the top of the file.
 	if matchesAnyMarker(low, destDataFaultMarkers) {

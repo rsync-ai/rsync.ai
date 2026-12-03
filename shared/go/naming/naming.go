@@ -18,6 +18,11 @@ var suspiciousIdentifiers = map[string]struct{}{
 	"table": {}, "tables": {}, "source": {}, "destination": {}, "dest": {},
 	"sink": {}, "target": {}, "connection": {}, "it": {}, "this": {}, "that": {},
 	"these": {}, "those": {}, "my": {}, "your": {}, "our": {}, "their": {},
+	// Function words that follow the noun in "the accounts table in <source>":
+	// English names a table BEFORE "table", the NL patterns read the word AFTER
+	// it, so v0.3.0 wrote a chat CDC pipeline's rows into a table named "in".
+	"in": {}, "on": {}, "of": {}, "at": {}, "for": {}, "with": {}, "via": {},
+	"using": {}, "and": {}, "or": {}, "by": {},
 }
 
 // IsSuspiciousIdentifier reports whether s is an article / filler / pipeline

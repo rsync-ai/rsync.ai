@@ -328,6 +328,22 @@ NEXT_PUBLIC_WS_URL=ws://localhost:5001/ws
 NEXTAUTH_URL=http://localhost:3000
 ```
 
+**Tell the API which proxy to believe.** The sign-in limit (10 tries per 15 minutes) counts
+per client IP. The API believes `X-Forwarded-For` only from the addresses in
+`RSYNC_TRUSTED_PROXY_CIDRS`. If that is empty, it uses the TCP peer, so a client can't invent a
+new IP per request. When you put nginx, Caddy or Traefik on the same host, name the addresses
+the API sees it come from:
+
+```env
+# loopback + Docker's default bridge range; install.sh writes this when you choose the proxy option
+RSYNC_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128,172.16.0.0/12
+```
+
+Leave it empty while the ports are published on `0.0.0.0`, because then anyone can reach the
+API directly. Behind a load balancer on another host, name that balancer's range instead. On
+Kubernetes it's the Helm value `apiGateway.trustedProxyCIDRs`, for example your ingress
+controller's pod CIDR. An unparseable value trusts no proxy, and the API logs a warning.
+
 ---
 
 ## LLM Provider Configuration
@@ -382,6 +398,11 @@ another OpenAI-compatible endpoint, with that endpoint's key in `OPENAI_API_KEY`
 with it: left unset, requests name OpenAI models, which another endpoint does not serve under those
 names. `install.sh` asks for the model when `OPENAI_BASE_URL` is set, and stops if there is no
 terminal to ask on.
+
+**A Gemini key alone** (`GEMINI_API_KEY`, no `OPENAI_API_KEY` or `OPENAI_BASE_URL`): `install.sh`
+points every LLM feature at Gemini's OpenAI-compatible endpoint
+(`https://generativelanguage.googleapis.com/v1beta/openai/`) with that key and `LLM_MODEL`
+defaulting to `gemini-2.5-flash`, and writes `GEMINI_API_KEY` to the `.env` for Ask rsync.ai.
 
 #### Groq, Azure OpenAI and Vertex AI
 

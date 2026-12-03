@@ -329,6 +329,7 @@ def test_no_hosted_provider_settings_reach_an_install_that_uses_none(tmp_path, p
         "AZURE_OPENAI_ENDPOINT": "https://example-resource.openai.azure.com",
         "AZURE_OPENAI_API_KEY": "azure-FAKEPLACEHOLDER",
         "OPENAI_API_KEY_SOURCE": "gcp-metadata",
+        "GEMINI_API_KEY": "AIza-FAKEPLACEHOLDER",
     }
     rc, out, got, env_text = _install(tmp_path, env={"LLM_PROVIDER": provider, **leftovers})
     assert rc == 0, out[-2000:]
@@ -336,3 +337,67 @@ def test_no_hosted_provider_settings_reach_an_install_that_uses_none(tmp_path, p
     assert written["LLM_PROVIDER"] == provider
     for key in leftovers:
         assert written[key] == "", key
+
+
+# ---------------------------------------------------------------------------
+# a Gemini key alone sets up every LLM caller
+# ---------------------------------------------------------------------------
+#
+# v0.3.0 release test: an install given only GEMINI_API_KEY wrote no LLM at all.
+# install.sh never read or wrote the variable, so unattended it installed with
+# LLM_PROVIDER=none, and the key reached neither Ask rsync.ai nor the planner and
+# connector generator, which read only OPENAI_* (generate: 503 llm_not_configured).
+# A Gemini key is now Gemini's OpenAI-compatible endpoint for those callers, and
+# GEMINI_API_KEY itself reaches the .env, where llm-service offers it to Ask.
+
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+GEMINI_KEY = "AIza-FAKEPLACEHOLDER"
+
+
+@pytest.mark.parametrize("model, expected", [(None, "gemini-2.5-flash"), ("gemini-3.6-flash", "gemini-3.6-flash")])
+def test_an_unattended_gemini_key_sets_up_every_llm_caller(tmp_path, model, expected):
+    env = {"GEMINI_API_KEY": GEMINI_KEY}
+    if model:
+        env["LLM_MODEL"] = model
+    rc, out, got, env_text = _install(tmp_path, env=env)
+    assert rc == 0, out[-2000:]
+    written = _env_lines(env_text)
+    assert written["LLM_PROVIDER"] == "openai", written
+    assert written["OPENAI_BASE_URL"] == GEMINI_URL
+    assert written["OPENAI_API_KEY"] == GEMINI_KEY
+    assert written["LLM_MODEL"] == expected
+    assert written["GEMINI_API_KEY"] == GEMINI_KEY
+    assert "Gemini" in out
+    assert GEMINI_KEY not in out, "the key was echoed"
+
+
+def test_a_terminal_install_with_a_gemini_key_asks_for_nothing_more(tmp_path):
+    rc, out, got, env_text = _install(tmp_path, env={"GEMINI_API_KEY": GEMINI_KEY}, answers=["", "localhost"])
+    assert rc == 0, out[-2000:]
+    written = _env_lines(env_text)
+    assert (written["OPENAI_BASE_URL"], written["LLM_MODEL"]) == (GEMINI_URL, "gemini-2.5-flash")
+
+
+def test_an_openai_key_still_wins_and_the_gemini_key_still_reaches_ask(tmp_path):
+    rc, out, got, env_text = _install(
+        tmp_path, env={"OPENAI_API_KEY": "sk-FAKEPLACEHOLDER", "GEMINI_API_KEY": GEMINI_KEY}
+    )
+    assert rc == 0, out[-2000:]
+    written = _env_lines(env_text)
+    assert (written["OPENAI_API_KEY"], written["OPENAI_BASE_URL"], written["LLM_MODEL"]) == (
+        "sk-FAKEPLACEHOLDER", "", "gpt-4o")
+    assert written["GEMINI_API_KEY"] == GEMINI_KEY
+
+
+@pytest.mark.parametrize("env", [
+    {"OPENAI_BASE_URL": "https://openrouter.ai/api/v1", "OPENAI_API_KEY": "sk-or-FAKEPLACEHOLDER", "LLM_MODEL": "openai/gpt-4o"},
+    {"OPENAI_BASE_URL": VERTEX_URL, "OPENAI_API_KEY_SOURCE": "gcp-metadata", "LLM_MODEL": "google/gemini-2.5-flash"},
+    {"LLM_PROVIDER": "groq", "GROQ_API_KEY": "gsk_FAKEPLACEHOLDER"},
+])
+def test_a_gemini_key_never_replaces_the_endpoint_named(tmp_path, env):
+    rc, out, got, env_text = _install(tmp_path, env={**env, "GEMINI_API_KEY": GEMINI_KEY})
+    assert rc == 0, out[-2000:]
+    written = _env_lines(env_text)
+    assert written["OPENAI_BASE_URL"] == env.get("OPENAI_BASE_URL", "")
+    assert written["OPENAI_API_KEY"] != GEMINI_KEY
+    assert written["GEMINI_API_KEY"] == GEMINI_KEY

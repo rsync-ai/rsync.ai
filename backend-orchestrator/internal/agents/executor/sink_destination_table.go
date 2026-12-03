@@ -118,6 +118,17 @@ func singleTableDestination(inferredDestTable string, tables []string) string {
 	return only
 }
 
+// SinkDestinationTable is the table a CDC sink restart pins as destCfg["table"],
+// computed exactly as the run computes it (taskInferredDestTable then
+// singleTableDestination) from the pipeline's stored request and its tables.
+// Without it a restart rebuilt the sink with the destination connection's own
+// config, so a run that wrote "acct_copy" (or, before v0.3.1, "in") was followed
+// by changes written under the source table's name: one table's data, split.
+func SinkDestinationTable(request, srcType, dstType string, tables []string) string {
+	_, dest := inferTablesFromUserRequest(request, srcType, dstType)
+	return singleTableDestination(dest, tables)
+}
+
 // namespaceLockDestinationTables is what the run-boundary lock reports as the
 // destination tables this run writes, beyond the ones api-gateway can derive from
 // the source names itself. Empty for multi-table runs, whose destination tables

@@ -437,6 +437,7 @@ case "$*" in
   *"get secret ${FAKE_SECRET_RELEASE:-rsync-ai}-secrets"*) [[ -n "${FAKE_EXISTING_SECRET:-}" ]] || exit 1 ;;
   *"get secret "*"-secrets"*) exit 1 ;;  # any other release: not installed
   *"get events"*) printf '%s\n' "${FAKE_EVENTS:-}" ;;
+  *"get pvc --no-headers"*) printf '%b' "${FAKE_PVCS:-}" ;;
   *"version --client"*) echo '{"clientVersion":{"gitVersion":"v1.30.0"}}' ;;
   *) exit 0 ;;
 esac
@@ -681,6 +682,78 @@ def test_an_unrelated_failure_does_not_blame_the_architecture(tmp_path):
     cp = _run(tmp_path, "--no-port-forward", **env)
     assert cp.returncode != 0
     assert "CPU architecture" not in cp.stdout + cp.stderr
+    assert "could not create a volume" not in cp.stdout + cp.stderr
+
+
+# v0.3.0 release test on a fresh GKE cluster: GKE's default class (standard-rwo) makes
+# SSD-backed disks, the project's SSD_TOTAL_GB quota ran out, and Kafka's and blob
+# staging's claims sat Pending. helm said only "context deadline exceeded" and the
+# script's hints (scheduler room, image architecture, slow registry) matched none.
+# The class: a claim the cloud will not provision, whose reason is only on its events.
+_QUOTA = ("Quota 'SSD_TOTAL_GB' exceeded.  Limit: 250.0 in region us-central1.")
+
+
+def _prov_event(claim, reason):
+    return (f"10m  Warning  ProvisioningFailed  persistentvolumeclaim/{claim}  rpc error: code = Unavailable "
+            f"desc = CreateVolume failed to create single zonal disk pvc-ee9fc953: failed to insert zonal disk: "
+            f"googleapi: {reason}, quotaExceeded")
+
+
+_PENDING = ("data-rsync-ai-blob-staging-0  Pending  standard-rwo  15m\n"
+            "data-rsync-ai-kafka-0  Pending  standard-rwo  15m\n"
+            "data-rsync-ai-postgres-0  Bound  pvc-6a5d  20Gi  RWO  standard-rwo  15m\n")
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm not installed")
+def test_a_volume_the_cloud_will_not_create_is_named_with_its_reason_and_the_way_out(tmp_path):
+    env, _ = _fake_cluster(
+        tmp_path,
+        FAKE_HELM_UPGRADE_FAILS="1",
+        FAKE_EVENTS="\n".join(_prov_event(c, "Error 403: " + _QUOTA)
+                              for c in ("data-rsync-ai-kafka-0", "data-rsync-ai-blob-staging-0")),
+        FAKE_PVCS=_PENDING,
+    )
+    cp = _run(tmp_path, "--no-port-forward", **env)
+    assert cp.returncode != 0
+    out = cp.stdout + cp.stderr
+    assert "could not create a volume" in out, out
+    assert "SSD_TOTAL_GB" in out, "the cloud's reason is not shown: " + out
+    assert "RSYNC_STORAGE_CLASS=standard" in out, out
+    # A claim keeps its class, so a re-run with a new class needs the Pending ones gone --
+    # and only those: the Bound one holds the database.
+    assert "delete pvc data-rsync-ai-blob-staging-0 data-rsync-ai-kafka-0" in out, out
+    assert "data-rsync-ai-postgres-0" not in out, out
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm not installed")
+def test_another_provisioning_failure_shows_its_own_reason_without_the_gke_advice(tmp_path):
+    env, _ = _fake_cluster(
+        tmp_path,
+        FAKE_HELM_UPGRADE_FAILS="1",
+        FAKE_EVENTS=("1m  Warning  ProvisioningFailed  persistentvolumeclaim/data-rsync-ai-kafka-0  "
+                     'failed to provision volume with StorageClass "fast": invalid disk type "pd-ultra"'),
+        FAKE_PVCS="data-rsync-ai-kafka-0  Pending  fast  2m\n",
+    )
+    cp = _run(tmp_path, "--no-port-forward", **env)
+    out = cp.stdout + cp.stderr
+    assert "could not create a volume" in out and "invalid disk type" in out, out
+    assert "RSYNC_STORAGE_CLASS=standard" not in out, out
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm not installed")
+def test_a_stale_provisioning_event_for_a_claim_that_since_bound_blames_nothing(tmp_path):
+    """Control: an event lingers for an hour after a retry succeeds. A Bound claim holds
+    data, so the script must never print a delete for it."""
+    env, _ = _fake_cluster(
+        tmp_path,
+        FAKE_HELM_UPGRADE_FAILS="1",
+        FAKE_EVENTS=_prov_event("data-rsync-ai-postgres-0", "Error 403: " + _QUOTA),
+        FAKE_PVCS=_PENDING,
+    )
+    cp = _run(tmp_path, "--no-port-forward", **env)
+    out = cp.stdout + cp.stderr
+    assert cp.returncode != 0
+    assert "could not create a volume" not in out and "delete pvc" not in out, out
 
 
 # ---------------------------------------------------------------------------

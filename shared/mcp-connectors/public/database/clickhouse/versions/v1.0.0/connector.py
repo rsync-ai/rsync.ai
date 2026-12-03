@@ -73,11 +73,11 @@ from base_connector import (  # noqa: E402
 # `COPY --from=shared canonical_types.py` (see Dockerfile). Dev/test resolves it
 # from the public/ root.
 try:
-    from canonical_types import canonical_to_ddl, canonicalize_type  # noqa: E402
+    from canonical_types import canonical_to_ddl, canonicalize_type, unwrap_wire_binary  # noqa: E402
 except ImportError:  # pragma: no cover - dev/test path
     sys.path.insert(0, os.path.abspath(os.path.join(
         os.path.dirname(__file__), "..", "..", "..", "..")))
-    from canonical_types import canonical_to_ddl, canonicalize_type  # noqa: E402
+    from canonical_types import canonical_to_ddl, canonicalize_type, unwrap_wire_binary  # noqa: E402
 
 # Scope filter for a server-level connection (no database named), shipped next
 # to canonical_types (`COPY --from=shared namespace_filter.py`); the import above
@@ -436,7 +436,11 @@ class ClickHouseMCPServer(DestinationLoadMixin, BaseMCPConnector):
     @staticmethod
     def _json_for_insert(v: Any) -> Any:
         """Coerce a value for JSONEachRow insert. Nested dict/list values become
-        JSON strings (json columns are stored as String); scalars pass through."""
+        JSON strings (json columns are stored as String); scalars pass through.
+        A source's wire-binary object ({"__binary_base64__": ...}) becomes its
+        base64 text: canonical binary is a String column here, and JSONEachRow
+        cannot carry raw bytes (canonical_types.py)."""
+        v = unwrap_wire_binary(v, as_text=True)
         if isinstance(v, (dict, list)):
             return json.dumps(v, default=str)
         return v

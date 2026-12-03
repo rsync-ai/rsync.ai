@@ -176,6 +176,10 @@ class OpenAPIDiscoveryResult:
     security_schemes: List[SecurityScheme] = field(default_factory=list)
     endpoints: List[OpenAPIEndpoint] = field(default_factory=list)
     base_url: Optional[str] = None
+    # servers[0].url when it is relative ('/api/v3'): base_url stays None (F9),
+    # and a caller that knows where the document is served from resolves it
+    # (discoverer._spec_server_url).
+    relative_server_url: Optional[str] = None
     info: Dict[str, Any] = field(default_factory=dict)
     confidence: float = 0.0
     error: Optional[str] = None
@@ -1626,6 +1630,24 @@ def parse_base_url(spec: Dict[str, Any], version: str) -> Optional[str]:
     return None
 
 
+def parse_relative_server_url(spec: Dict[str, Any], version: str) -> Optional[str]:
+    """``servers[0].url`` when it is a relative reference ('/api/v3', 'v1').
+
+    OpenAPI 3 resolves a relative server URL against the location the document
+    is served from. The spec alone has no location, so ``parse_base_url`` refuses
+    it (F9); this returns it for a caller that knows the location. A templated
+    URL left unresolved, or one with a scheme, is not relative and gives None."""
+    if version != "openapi3":
+        return None
+    servers = spec.get("servers", [])
+    if not servers or not isinstance(servers[0], dict):
+        return None
+    url = _substitute_server_variables(str(servers[0].get("url") or ""), servers[0]).strip()
+    if not url or "{" in url or "://" in url or url.startswith("//"):
+        return None
+    return url
+
+
 _COLON_PARAM_RE = re.compile(r"(^|[/_]):([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -1921,6 +1943,7 @@ def parse_openapi_spec(content: str) -> OpenAPIDiscoveryResult:
         security_schemes=security_schemes,
         endpoints=endpoints,
         base_url=base_url,
+        relative_server_url=None if base_url else parse_relative_server_url(spec, version),
         info={
             "title": info.get("title"),
             "version": info.get("version"),

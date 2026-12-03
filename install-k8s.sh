@@ -1153,6 +1153,35 @@ run_helm() {
       printf '%s\n' "$sched" | grep "Insufficient" | sed -n 's/.*pod\/\([^ ]*\) .*/\1/p' | sort -u | sed 's/^/    /' >&2
       echo "  Add nodes, or install less: set RSYNC_CONNECTORS=${LEAN_CONNECTORS} and RSYNC_DEMO=false in ${INSTALL_DIR}/${ENV_FILE}." >&2
     fi
+    # A volume the cloud will not create keeps its pod Pending with no scheduler
+    # complaint above; the reason is only on the claim's events. On GKE the default
+    # class (standard-rwo) makes SSD-backed disks, and a project's SSD_TOTAL_GB quota
+    # runs out first. Only claims still Pending are named: an event outlives a retry
+    # that succeeded, and a Bound claim holds data.
+    local prov pending claims="" c quota
+    prov="$(kc -n "$NAMESPACE" get events --field-selector reason=ProvisioningFailed 2>/dev/null | grep ProvisioningFailed || true)"
+    if [[ -n "$prov" ]]; then
+      pending="$(kc -n "$NAMESPACE" get pvc --no-headers 2>/dev/null | awk '$2 == "Pending" { print $1 }' || true)"
+      for c in $(printf '%s\n' "$prov" | sed -n 's/.*persistentvolumeclaim\/\([^ ]*\).*/\1/p' | sort -u); do
+        if printf '%s\n' "$pending" | grep -qx "$c"; then claims="${claims:+$claims }$c"; fi
+      done
+    fi
+    if [[ -n "$claims" ]]; then
+      echo "  Cause: the cluster could not create a volume (ProvisioningFailed) for: ${claims}" >&2
+      quota="$(printf '%s\n' "$prov" | grep -o "Quota '[A-Z_]*' exceeded[^,;]*" | head -1 || true)"
+      if [[ "$quota" == *SSD_TOTAL_GB* ]]; then
+        echo "  The cloud refused: ${quota}" >&2
+        echo "  On GKE set RSYNC_STORAGE_CLASS=standard (standard disks, not counted as SSD) in ${INSTALL_DIR}/${ENV_FILE}," >&2
+        echo "  or raise the quota." >&2
+      elif [[ -n "$quota" ]]; then
+        echo "  The cloud refused: ${quota}" >&2
+        echo "  Raise that quota, or set RSYNC_STORAGE_CLASS in ${INSTALL_DIR}/${ENV_FILE} to a class that does not use it." >&2
+      else
+        echo "  Reason: $(printf '%s\n' "$prov" | head -1 | sed 's/.*persistentvolumeclaim\/[^ ]* *//' | cut -c1-300)" >&2
+      fi
+      echo "  A claim keeps the class it was made with; after changing the class, delete these (still Pending," >&2
+      echo "  so they hold no data) and re-run:  kubectl -n ${NAMESPACE} delete pvc ${claims}" >&2
+    fi
     if kc -n "$NAMESPACE" get events 2>/dev/null | grep -q "no match for platform"; then
       echo "  Cause: an image has no build for this cluster's CPU architecture (\"no match for platform\")." >&2
       echo "  Tags cut before multi-arch publishing are amd64-only. On arm64 nodes (Apple Silicon, Graviton," >&2

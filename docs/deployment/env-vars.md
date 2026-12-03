@@ -271,6 +271,7 @@ nothing.
 | `OPENAI_BASE_URL` | OpenAI | Another OpenAI-compatible endpoint (Vertex AI, OpenRouter, a proxy), still with `LLM_PROVIDER=openai`. Set `LLM_MODEL` with it. |
 | `OPENAI_API_KEY_SOURCE` | — (the key is `OPENAI_API_KEY`) | `gcp-metadata`: use an access token for the Google Cloud VM's service account, renewed before it expires, instead of a key. Sent only when `OPENAI_BASE_URL` is an `https://` address on `googleapis.com` (Vertex AI). On Vertex AI, Ask rsync.ai then offers **Gemini (Vertex)** with no key ([assistant.md](../api/assistant.md#gemini-on-vertex-ai-with-no-key)). See [Groq, Azure OpenAI and Vertex AI](self-hosting.md#groq-azure-openai-and-vertex-ai). |
 | `GROQ_API_KEY` | — | Key for `LLM_PROVIDER=groq`. A key alone never selects Groq. |
+| `GEMINI_API_KEY` | — | Ask rsync.ai's Gemini. Given to `install.sh` with no `OPENAI_API_KEY` or `OPENAI_BASE_URL`, it is every LLM feature's key at Gemini's OpenAI-compatible endpoint. |
 | `AZURE_OPENAI_ENDPOINT` | — | `https://<resource>.openai.azure.com`. Set, it makes auto-detect choose `azure`. |
 | `AZURE_OPENAI_API_KEY` | `OPENAI_API_KEY` | Azure OpenAI key |
 | `AZURE_OPENAI_DEPLOYMENT` | `gpt-4o-mini` | Deployment name, used when `LLM_MODEL` is unset |

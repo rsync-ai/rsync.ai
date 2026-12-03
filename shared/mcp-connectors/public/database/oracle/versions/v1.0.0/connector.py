@@ -40,11 +40,11 @@ from base_connector import (
 # canonical types so the destination provisions correct columns instead of
 # falling back to all-TEXT. Dev/test resolves it from the public/ root.
 try:
-    from canonical_types import canonicalize_type, canonical_to_ddl
+    from canonical_types import canonicalize_type, canonical_to_ddl, unwrap_wire_binary
 except ImportError:  # pragma: no cover - dev/test path
     sys.path.insert(0, os.path.abspath(os.path.join(
         os.path.dirname(__file__), "..", "..", "..", "..")))
-    from canonical_types import canonicalize_type, canonical_to_ddl
+    from canonical_types import canonicalize_type, canonical_to_ddl, unwrap_wire_binary
 
 # Stable batch paging for SQL sources (KI-DB-BATCH-PAGING-CAN-SKIP-ROWS),
 # shipped into the image via `COPY --from=shared sql_paging.py` (see
@@ -286,6 +286,11 @@ def _mysql_bind_value(v: Any, canonical_type: Optional[str] = None) -> Any:
     if v is None:
         return None
     ct = (canonical_type or "").strip().lower()
+    if isinstance(v, dict):
+        # A source's wire-binary object ({"__binary_base64__": ...}). This sink's
+        # canonical binary column is text, so it gets the base64 text (the form
+        # the CDC path writes), never the object's JSON (canonical_types.py).
+        v = unwrap_wire_binary(v, as_text=True)
     if ct == "json":
         if isinstance(v, str):
             stripped = v.strip()
@@ -360,6 +365,11 @@ def _oracle_bind_value(v: Any, canonical_type: Optional[str] = None) -> Any:
     if v is None:
         return None
     ct = (canonical_type or "").strip().lower()
+    if isinstance(v, dict):
+        # A source's wire-binary object ({"__binary_base64__": ...}). This sink's
+        # canonical binary column is text, so it gets the base64 text (the form
+        # the CDC path writes), never the object's JSON (canonical_types.py).
+        v = unwrap_wire_binary(v, as_text=True)
     if ct in ("timestamp", "date"):
         if isinstance(v, str) and v.strip() == "":
             return None

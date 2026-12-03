@@ -551,96 +551,75 @@ func inferTablesFromUserRequest(userReq string, sourceConnector string, destConn
 		k := normConnectorType(cand)
 		return k != "" && (k == normConnectorType(sourceConnector) || k == normConnectorType(destConnector))
 	}
+	// firstTableCandidate returns the first capture that can be a table: not a
+	// connector type, not a function word. A rejected capture is skipped AT
+	// CAPTURE TIME, so a later match (or a later, weaker pattern) can still name
+	// the table; rejecting only at the end left the name the user gave unused.
+	firstTableCandidate := func(re *regexp.Regexp) string {
+		for _, m := range re.FindAllStringSubmatch(s, -1) {
+			if cand := strings.TrimSpace(m[1]); cand != "" && !isConnectorName(cand) && !isStopwordTableToken(cand) {
+				return cand
+			}
+		}
+		return ""
+	}
 
 	// Strongest signal for modern prompts:
 	// "from <...> table <srcTable> to/into <...> table <destTable>"
 	// Example:
 	// "Real-time CDC sync from MySQL connection e2e-mysql2 table e2e_db.cdc_test
 	//  to PostgreSQL connection e2e-pg2-dest table cdc_test_dest_mysql ..."
-	reFromTable := regexp.MustCompile(`(?is)\bfrom\b.*?\btable\s+([a-zA-Z0-9_.]+)\b`)
-	if m := reFromTable.FindStringSubmatch(s); len(m) == 2 {
-		sourceTable = strings.TrimSpace(m[1])
-	}
-	reToTable := regexp.MustCompile(`(?is)\b(?:to|into)\b.*?\btable\s+([a-zA-Z0-9_.]+)\b`)
-	if m := reToTable.FindStringSubmatch(s); len(m) == 2 {
-		// Guard like the reInto/reSrc branches: a prompt such as
-		// "...into postgres table" must not yield destTable="postgres".
-		if cand := strings.TrimSpace(m[1]); !isConnectorName(cand) {
-			destTable = cand
-		}
-	}
+	//
+	// The gap between the keyword and "table" stays inside ONE sentence (a
+	// terminator followed by whitespace ends it; "e2e.db" does not). The gateway
+	// prefixes a chat CDC request with "Stream CDC from <src> to <dst>. ", and an
+	// unbounded gap let that prefix's "to" pair with the user's own "the accounts
+	// table in Shop", making "in" the destination table (v0.3.0, rel030).
+	const sameSentence = `(?:[^.;!?]|[.;!?]\S)*?`
+	reFromTable := regexp.MustCompile(`(?i)\bfrom\b` + sameSentence + `\btable\s+([a-zA-Z0-9_.]+)\b`)
+	sourceTable = firstTableCandidate(reFromTable)
+	// Guarded like the reInto/reSrc branches: a prompt such as
+	// "...into postgres table" must not yield destTable="postgres".
+	reToTable := regexp.MustCompile(`(?i)\b(?:to|into)\b` + sameSentence + `\btable\s+([a-zA-Z0-9_.]+)\b`)
+	destTable = firstTableCandidate(reToTable)
 
 	// Prefer explicit "table <name>" phrasing first (least ambiguous).
 	reExplicit := regexp.MustCompile(`(?i)\b(?:migrate|sync|copy|transfer)\s+table\s+([a-zA-Z0-9_.]+)\b`)
-	if m := reExplicit.FindStringSubmatch(s); len(m) == 2 {
-		if sourceTable == "" {
-			sourceTable = strings.TrimSpace(m[1])
-		}
+	if sourceTable == "" {
+		sourceTable = firstTableCandidate(reExplicit)
 	}
 
 	// Secondary: "<verb> <name> to/into ..." (only if <name> is NOT the connector name).
 	// This avoids interpreting "sync mysql to s3" as table=mysql.
 	reSrcFrom := regexp.MustCompile(`(?i)\b(?:migrate|sync|copy|transfer)\s+([a-zA-Z0-9_.]+)\s+from\b`)
-	if m := reSrcFrom.FindStringSubmatch(s); len(m) == 2 {
-		cand := m[1]
-		if !isConnectorName(cand) {
-			if sourceTable == "" {
-				sourceTable = cand
-			}
-		}
+	if sourceTable == "" {
+		sourceTable = firstTableCandidate(reSrcFrom)
 	}
 
 	reSrc := regexp.MustCompile(`(?i)\b(?:migrate|sync|copy|transfer)\s+([a-zA-Z0-9_.]+)\s+(?:to|into)\b`)
-	if m := reSrc.FindStringSubmatch(s); len(m) == 2 {
-		cand := m[1]
-		if !isConnectorName(cand) {
-			if sourceTable == "" {
-				sourceTable = cand
-			}
-		}
+	if sourceTable == "" {
+		sourceTable = firstTableCandidate(reSrc)
 	}
 
 	reAs := regexp.MustCompile(`(?i)\bas\s+([a-zA-Z0-9_]+)\b`)
-	if m := reAs.FindStringSubmatch(s); len(m) == 2 {
-		if destTable == "" {
-			destTable = m[1]
-		}
-	}
-
 	if destTable == "" {
-		reInto := regexp.MustCompile(`(?i)\binto\s+([a-zA-Z0-9_]+)\b`)
-		if m := reInto.FindStringSubmatch(s); len(m) == 2 {
-			cand := m[1]
-			// Skip if the captured word is one of the connector names —
-			// "sync products into PostgreSQL" should NOT set destTable="PostgreSQL".
-			// The downstream sink would try INSERT INTO public.PostgreSQL and silently
-			// drop every row (table doesn't exist), then the postflight guard fires.
-			// isConnectorName folds the postgres/postgresql alias that bare
-			// connectorKey missed (prompt "into postgres", connector "postgresql").
-			if !isConnectorName(cand) {
-				destTable = cand
-			}
-		}
+		destTable = firstTableCandidate(reAs)
 	}
 
-	// Never let an English article / filler word leak through as a table name.
-	// A prompt like "...into the <conn> destination" makes the `into <word>`
-	// pattern capture the article "the"; left unguarded it became destTable="the",
-	// was forced onto destCfg["table"], and the sink wrote EVERY pipeline's rows
-	// into a junk table named "the" instead of the selected table (silent
-	// cross-table misrouting). An article is never a real table name — drop it so
-	// callers fall back to the user-selected table.
-	if isStopwordTableToken(sourceTable) {
-		sourceTable = ""
-	}
-	if isStopwordTableToken(destTable) {
-		destTable = ""
+	// "sync products into PostgreSQL" must NOT set destTable="PostgreSQL" (the
+	// sink would INSERT INTO public.PostgreSQL and drop every row), and "...into
+	// the <conn> destination" must not set destTable="the" (PR #130: every
+	// pipeline's rows went into a junk table named "the"). firstTableCandidate
+	// skips both, and folds the postgres/postgresql alias.
+	reInto := regexp.MustCompile(`(?i)\binto\s+([a-zA-Z0-9_]+)\b`)
+	if destTable == "" {
+		destTable = firstTableCandidate(reInto)
 	}
 
 	return sourceTable, destTable
 }
 
-// isStopwordTableToken reports whether s is an English article / filler word a
+// isStopwordTableToken reports whether s is an English article / function word a
 // loose NL pattern may capture but which is never a real table name. It
 // delegates to the shared naming guard so the word list stays aligned with the
 // destination-mapping namespace validation (PR #130 / PR-C single source).

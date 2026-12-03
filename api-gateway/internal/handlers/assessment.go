@@ -838,25 +838,7 @@ func buildPipelineAssessment(ctx context.Context, database *sql.DB, workspaceID,
 	// reported by the API rerun path even though discovery itself
 	// returned the correct 6 tables. Match against both shapes:
 	// `{schema}.{name}` and bare `{name}` (lower-cased, trimmed).
-	tables := allTables
-	if len(selected) > 0 {
-		want := map[string]bool{}
-		for _, t := range selected {
-			want[strings.ToLower(strings.TrimSpace(t))] = true
-		}
-		filtered := make([]TableMetadata, 0, len(selected))
-		for _, t := range allTables {
-			bare := strings.ToLower(strings.TrimSpace(t.Name))
-			qualified := bare
-			if s := strings.TrimSpace(t.Schema); s != "" {
-				qualified = strings.ToLower(s) + "." + bare
-			}
-			if want[bare] || want[qualified] {
-				filtered = append(filtered, t)
-			}
-		}
-		tables = filtered
-	}
+	tables := filterSelectedTables(allTables, selected)
 
 	report := &AssessmentReport{
 		Tables:         make([]AssessmentTable, 0, len(tables)),
@@ -930,4 +912,43 @@ func AssessPipeline(c *gin.Context) {
 		report.RunID = runID
 	}
 	c.JSON(http.StatusOK, report)
+}
+
+// filterSelectedTables narrows a discovered catalog to the pipeline's
+// selected_tables. An empty selection keeps the whole catalog. A selection
+// names a table as `{schema}.{name}` or bare `{name}` (compared lower-cased and
+// trimmed).
+//
+// A table discovery gave no schema (sample-data, some generated connectors) is
+// also named by a qualified selection's last dotted segment: `public.customers`
+// selects a schema-less `customers`, as the run itself does (executor
+// missingSelectedTables). Without it the filter came back empty and the gate
+// reported a false EMPTY_CATALOG that refused every manual run. A table WITH a
+// schema still needs its own: `shop_a.orders` never selects `shop_b.orders`.
+func filterSelectedTables(allTables []TableMetadata, selected []string) []TableMetadata {
+	if len(selected) == 0 {
+		return allTables
+	}
+	want := map[string]bool{}
+	wantLast := map[string]bool{}
+	for _, t := range selected {
+		n := strings.ToLower(strings.TrimSpace(t))
+		want[n] = true
+		if i := strings.LastIndex(n, "."); i >= 0 && i+1 < len(n) {
+			wantLast[strings.TrimSpace(n[i+1:])] = true
+		}
+	}
+	filtered := make([]TableMetadata, 0, len(selected))
+	for _, t := range allTables {
+		bare := strings.ToLower(strings.TrimSpace(t.Name))
+		schema := strings.TrimSpace(t.Schema)
+		qualified := bare
+		if schema != "" {
+			qualified = strings.ToLower(schema) + "." + bare
+		}
+		if want[bare] || want[qualified] || (schema == "" && wantLast[bare]) {
+			filtered = append(filtered, t)
+		}
+	}
+	return filtered
 }

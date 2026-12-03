@@ -1274,6 +1274,42 @@ def _pick_primary_scheme(schemes: List[SecurityScheme]) -> Optional[SecuritySche
     return schemes[0]
 
 
+# Hosts that serve a spec FILE from a repository, never the API it describes. A
+# relative server URL resolved there would bake the code host as the base_url.
+_CODE_HOSTS = frozenset({
+    "raw.githubusercontent.com",
+    "gist.githubusercontent.com",
+    "github.com",
+    "gitlab.com",
+    "bitbucket.org",
+})
+
+
+def _spec_server_url(result: OpenAPIDiscoveryResult) -> Optional[str]:
+    """The absolute base URL a spec declares, resolving a relative one.
+
+    OpenAPI 3 resolves a relative ``servers[0].url`` ('/api/v3') against the
+    URL the document is served from (petstore3 serves its spec at
+    /api/v3/openapi.json and declares '/api/v3'). ``parse_base_url`` refuses a
+    relative URL (F9: the spec alone has no host), so it arrives here as
+    ``relative_server_url``. With no location (a pasted spec) or a location on a
+    code host, there is no host to resolve against: None, and the contract keeps
+    its ``missing: base_url`` refusal."""
+    if result.base_url:
+        return result.base_url
+    rel, spec_url = result.relative_server_url, result.spec_url
+    if not rel or not spec_url:
+        return None
+    spec_host = (urlparse(spec_url).hostname or "").lower()
+    if not spec_host or spec_host in _CODE_HOSTS:
+        return None
+    joined = urljoin(spec_url, rel)
+    parsed = urlparse(joined)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    return joined.rstrip("/") or joined
+
+
 async def _rest_probe(
     contract: GenerationContract,
     docs_url: Optional[str],
@@ -1384,20 +1420,12 @@ async def _rest_probe(
 
         # BASE_URL — from spec.servers[0].url. Only set if the spec gave us
         # something better than what we already had.
-        if result.base_url and (
+        resolved_base = _spec_server_url(result)
+        if resolved_base and (
             base_fact is None
             or not base_fact.is_present
             or (base_fact.confidence or 0) < 0.9
         ):
-            # OpenAPI `servers` URLs are often RELATIVE (e.g. "/api/v3"). A bare
-            # path is useless as a connector base_url — resolve it against the
-            # spec's own URL origin so we store an absolute URL
-            # (https://host/api/v3) instead of a relative one.
-            resolved_base = result.base_url
-            if not urlparse(resolved_base).netloc and result.spec_url:
-                joined = urljoin(result.spec_url, resolved_base)
-                if urlparse(joined).netloc:
-                    resolved_base = joined
             contract.set_fact(Fact(
                 dimension=Dimension.BASE_URL,
                 value=resolved_base,

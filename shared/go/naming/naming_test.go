@@ -3,7 +3,9 @@ package naming
 import "testing"
 
 func TestIsSuspiciousIdentifier(t *testing.T) {
-	bad := []string{"the", "The", " the ", `"the"`, "a", "an", "into", "destination", "TABLE"}
+	bad := []string{"the", "The", " the ", `"the"`, "a", "an", "into", "destination", "TABLE",
+		// Function words that follow "table" in "the accounts table in <source>" (v0.3.1).
+		"in", "IN", "on", "of", "at", "for", "with", "via", "using", "and", "or", "by"}
 	for _, s := range bad {
 		if !IsSuspiciousIdentifier(s) {
 			t.Errorf("IsSuspiciousIdentifier(%q) = false, want true", s)

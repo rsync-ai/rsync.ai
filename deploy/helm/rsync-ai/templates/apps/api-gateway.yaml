@@ -211,6 +211,11 @@ spec:
             # Cloudflare in front lets a client spoof its own rate-limit key.
             - name: RSYNC_TRUST_CLOUDFLARE
               value: {{ .Values.apiGateway.trustCloudflare | quote }}
+            # Proxies whose X-Forwarded-For the gateway believes (comma-separated
+            # CIDRs). Empty = none: the client IP is the TCP peer. Set it to your
+            # ingress controller's pod range so the login limiter sees each client.
+            - name: RSYNC_TRUSTED_PROXY_CIDRS
+              value: {{ .Values.apiGateway.trustedProxyCIDRs | default "" | quote }}
             - name: RSYNC_ADMIN_EMAILS
               value: {{ .Values.apiGateway.adminEmails | quote }}
             - name: FRONTEND_URL

@@ -261,6 +261,51 @@ func trustedProxyCIDRs() []string {
 	return out
 }
 
+// configureClientIPTrust decides which headers c.ClientIP() may believe. The
+// per-IP auth brute-force limiter (AuthRateLimitMiddleware) keys on ClientIP,
+// so any header a client can write itself becomes a limiter bypass (SEC-M-07).
+// gin.Default() trusts EVERY proxy and reads X-Forwarded-For, so this must run
+// on every engine and must never fall back to gin's defaults.
+//
+//   - Behind Cloudflare (cloud, RSYNC_TRUST_CLOUDFLARE unset): ClientIP comes
+//     from CF-Connecting-IP, which Cloudflare overwrites at its edge. The XFF
+//     fallback (header absent) trusts only the Cloudflare edge ranges, or
+//     RSYNC_TRUSTED_PROXY_CIDRS when set.
+//   - Not behind Cloudflare (self-host): no forwarding header is trusted unless
+//     RSYNC_TRUSTED_PROXY_CIDRS names the reverse proxy in front, so by default
+//     ClientIP is the TCP peer. A self-host with ports published on 0.0.0.0
+//     sees each client's own address; behind a proxy, set the variable to the
+//     proxy's address (install.sh does this for its "TLS proxy" answer).
+//
+// An unparseable RSYNC_TRUSTED_PROXY_CIDRS fails CLOSED (Cloudflare ranges, or
+// no proxy at all) rather than leaving gin's trust-everything default.
+func configureClientIPTrust(r *gin.Engine) {
+	if trustCloudflareClientIP() {
+		r.TrustedPlatform = gin.PlatformCloudflare
+		if err := r.SetTrustedProxies(trustedProxyCIDRs()); err != nil {
+			log.Warnf("⚠️  RSYNC_TRUSTED_PROXY_CIDRS is invalid (%v); trusting only Cloudflare's edge ranges", err)
+			_ = r.SetTrustedProxies(cloudflareProxyCIDRs)
+		}
+		return
+	}
+	if err := r.SetTrustedProxies(selfHostTrustedProxyCIDRs()); err != nil {
+		log.Warnf("⚠️  RSYNC_TRUSTED_PROXY_CIDRS is invalid (%v); trusting no proxy, so client IP = TCP peer", err)
+		_ = r.SetTrustedProxies(nil)
+	}
+}
+
+// selfHostTrustedProxyCIDRs is the proxy list when NOT behind Cloudflare:
+// RSYNC_TRUSTED_PROXY_CIDRS (comma-separated) or nil, meaning trust no proxy.
+func selfHostTrustedProxyCIDRs() []string {
+	var out []string
+	for _, part := range strings.Split(os.Getenv("RSYNC_TRUSTED_PROXY_CIDRS"), ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // remoteDatabaseViolation returns a human-readable reason when a deployment
 // that declared it requires a remote database (requireRemote, wired from
 // RSYNC_REQUIRE_REMOTE_DB) is instead pointed at a local/in-cluster Postgres.
@@ -760,30 +805,7 @@ func main() {
 
 	r := gin.Default()
 
-	// SECURITY (SEC-M-07): gin.Default() trusts ALL proxies and derives
-	// c.ClientIP() from the client-controlled X-Forwarded-For header, which
-	// lets an attacker rotate the header to bypass the per-IP auth
-	// brute-force limiter (AuthRateLimitMiddleware). Cloud sits behind
-	// Cloudflare -> Traefik: the real visitor IP is in CF-Connecting-IP,
-	// which Cloudflare overwrites at its edge and clients cannot forge
-	// (provided the origin only accepts Cloudflare traffic). Trust that
-	// header for ClientIP. When the header is absent (local/dev), gin falls
-	// through to its default logic, so dev is unaffected.
-	if trustCloudflareClientIP() {
-		r.TrustedPlatform = gin.PlatformCloudflare
-
-		// SEC-M-07 completeness: TrustedPlatform only governs the CF-Connecting-IP
-		// path. When that header is ABSENT, gin falls back to X-Forwarded-For and —
-		// with gin.Default()'s trust-ALL-proxies default — would trust a forged XFF
-		// from a direct-to-origin request, re-opening the per-IP auth-limiter bypass.
-		// Restrict trusted proxies to the Cloudflare edge ranges (overridable via
-		// RSYNC_TRUSTED_PROXY_CIDRS) so the XFF fallback is not attacker-trusted.
-		// Only applied when we already trust Cloudflare, so local/dev (flag false)
-		// keeps gin.Default()'s behavior and is unaffected.
-		if err := r.SetTrustedProxies(trustedProxyCIDRs()); err != nil {
-			log.Warnf("⚠️  Failed to set trusted proxies (continuing with gin defaults): %v", err)
-		}
-	}
+	configureClientIPTrust(r)
 
 	// Add OpenTelemetry tracing middleware
 	r.Use(telemetry.TracingMiddleware("api-gateway"))

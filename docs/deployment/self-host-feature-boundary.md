@@ -174,6 +174,7 @@ Worth stating, because the usual assumption runs the other way:
 |---|---|---|
 | `RSYNC_CSRF_ENFORCE` | `false` by default | **`true`** |
 | `RSYNC_TRUST_CLOUDFLARE` | on (runs behind Cloudflare) | `false` |
+| `RSYNC_TRUSTED_PROXY_CIDRS` | unused: the client IP is `CF-Connecting-IP`, and `X-Forwarded-For` is believed only from Cloudflare's edge | empty: **no** forwarding header is believed, so the client IP is the TCP peer. `install.sh` sets loopback + Docker's bridge range when you answer that a TLS proxy on this host fronts the stack |
 | `ENVIRONMENT` | `development` in the base compose | `production` |
 | Internal connectors | selectable | blocked |
 | `RSYNC_LLM_SAMPLE_ROWS_ALLOWED` | unset: Ask rsync.ai may send up to 5 sample rows once an admin approves the model and the workspace owner turns them on | **`false`**: no row value reaches a model, and the switches are hidden |

@@ -166,6 +166,23 @@ func restartCDCSinkWorker(ctx context.Context, db *sql.DB, mcpManager *mcp.Serve
 	mirrorSource := executor.MirrorSourceNamespaces(srcType, srcCfg, destConnector, destNamespace,
 		executor.SchemaModeOverride(ctx, db, pipelineID))
 
+	// Pin the destination table the run pinned (executor startKafkaMCPSink): a
+	// single-table pipeline writes the table its request named, else the selected
+	// table's bare name; a multi-table one routes per source table. A restart that
+	// kept the connection's own config instead wrote a single-table pipeline's
+	// later changes under another name (v0.3.0 rel030: "in", then "accounts").
+	{
+		var nlRequest sql.NullString
+		_ = db.QueryRowContext(ctx,
+			`SELECT natural_language_request FROM pipelines WHERE id = $1::uuid`, pipelineID,
+		).Scan(&nlRequest)
+		if t := executor.SinkDestinationTable(nlRequest.String, srcType, destConnector, tables); t != "" {
+			destCfg["table"] = t
+		} else {
+			delete(destCfg, "table")
+		}
+	}
+
 	// Object-storage layout (executor/object_layout_v2.go). A restart keeps the
 	// layout the pipeline already writes and never moves it to v2; a v2-capable pipeline
 	// whose layout cannot be read does not restart, rather than switch key shape.

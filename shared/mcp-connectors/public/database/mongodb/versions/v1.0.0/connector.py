@@ -646,8 +646,47 @@ def _mongo_failure(e: Exception, op: str, limit_text: str) -> Dict[str, Any]:
         return {"success": False, "error_code": "query_failed", "mongo_code": getattr(e, "code", None),
                 "error": f"MongoDB rejected the query ({code_name})"}
     if isinstance(e, ConnectionFailure):
-        return {"success": False, "error_code": "connection_failed", "error": f"{type(e).__name__}: {str(e)[:300]}"}
+        return {"success": False, "error_code": "connection_failed", "error": f"{type(e).__name__}: {_driver_error_text(e, 300)}"}
     return {"success": False, "error_code": "query_failed", "error": f"{op} failed ({type(e).__name__})"}
+
+
+_DRIVER_APPENDICES = (", full error:", ", Topology Description:")
+
+
+def _driver_error_text(e: Exception, limit: int = 500) -> str:
+    """An exception's message without the dump pymongo appends to ``str(e)``.
+
+    ``str()`` of an OperationFailure ends in the whole server reply, of a
+    ServerSelectionTimeoutError in the whole topology description, and of a
+    BulkWriteError in the reply listing each rejected document (``op``): row
+    values. So: the server's ``errmsg``; for a bulk write only the error count and
+    the first error's code; else the text before the appendix."""
+    details = getattr(e, "details", None)
+    if isinstance(details, dict):
+        write_errors = details.get("writeErrors")
+        if isinstance(write_errors, list) and write_errors:
+            first = write_errors[0] if isinstance(write_errors[0], dict) else {}
+            return f"{len(write_errors)} write error(s); first: MongoDB code {first.get('code')}"[:limit]
+        if details.get("errmsg"):
+            return str(details["errmsg"])[:limit]
+    text = str(e)
+    for marker in _DRIVER_APPENDICES:
+        cut = text.find(marker)
+        if cut != -1:
+            text = text[:cut]
+    return text[:limit]
+
+
+_AUTH_FAILED_MESSAGE = ("Authentication failed: check the username, password and "
+                        "authSource (MongoDB AuthenticationFailed)")
+
+
+def _connection_failure(e: Exception) -> Dict[str, Any]:
+    """A failed connection test. A wrong password (code 18) is named as one, in
+    words the healer's auth rule matches."""
+    if getattr(e, "code", None) == 18:
+        return {"success": False, "error_code": "auth_failed", "error": _AUTH_FAILED_MESSAGE}
+    return {"success": False, "error": _driver_error_text(e)}
 
 
 def _export_cursor(last_id: Any) -> Any:
@@ -1175,7 +1214,7 @@ class MongodbMCPServer(BaseMCPConnector):
                 result.update(self._cdc_readiness(client, (params or {}).get("collections")))
             return result
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return _connection_failure(e)
         finally:
             if client is not None:
                 try:
@@ -1254,7 +1293,7 @@ class MongodbMCPServer(BaseMCPConnector):
                 access["status"] = "error"
             if code is not None:
                 access["error_code"] = code
-            access["message"] = text[:300]
+            access["message"] = _driver_error_text(e, 300)
         out["change_stream_access"] = access
         hours = self._oplog_window_hours(client)
         if hours is not None:
@@ -1473,7 +1512,7 @@ class MongodbMCPServer(BaseMCPConnector):
             return result
         except Exception as e:
             result["overall_status"] = "failed"
-            result["warnings_messages"].append(str(e))
+            result["warnings_messages"].append(_driver_error_text(e))
             return result
         finally:
             if client is not None:
@@ -1673,7 +1712,7 @@ class MongodbMCPServer(BaseMCPConnector):
                 result["cursor_column"] = "_id"
             return result
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": _driver_error_text(e)}
         finally:
             if client is not None:
                 try:
@@ -2199,7 +2238,7 @@ class MongodbMCPServer(BaseMCPConnector):
                                 "offset": int(off)})
             return {"success": True, "offsets": offsets}
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": _driver_error_text(e)}
         finally:
             self._close_client(client)
 
@@ -2253,7 +2292,7 @@ class MongodbMCPServer(BaseMCPConnector):
             self._write_cdc_offsets(client, config, params, prepared)
             return {"success": True, "rows_inserted": inserted}
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": _driver_error_text(e)}
         finally:
             self._close_client(client)
 
@@ -2323,7 +2362,7 @@ class MongodbMCPServer(BaseMCPConnector):
                 out["skipped_indexes"] = skipped_indexes
             return out
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": _driver_error_text(e)}
         finally:
             self._close_client(client)
 
@@ -2382,7 +2421,7 @@ class MongodbMCPServer(BaseMCPConnector):
                 out["skipped_indexes"] = skipped_indexes
             return out
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": _driver_error_text(e)}
         finally:
             self._close_client(client)
 
@@ -2417,7 +2456,7 @@ class MongodbMCPServer(BaseMCPConnector):
             db.drop_collection(collection)
             return {"success": True, "dropped": existed}
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": _driver_error_text(e)}
         finally:
             self._close_client(client)
 
@@ -2471,7 +2510,7 @@ def create_http_app():
 
             return await asyncio.to_thread(_handle)
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise HTTPException(status_code=500, detail=_driver_error_text(e))
 
     @app.get("/capabilities")
     async def api_capabilities():
