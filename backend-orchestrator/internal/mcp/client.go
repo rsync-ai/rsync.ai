@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rsync-ai/backend-orchestrator/internal/jsonnum"
 	"github.com/rsync-ai/backend-orchestrator/internal/security"
 	"github.com/rsync-ai/backend-orchestrator/internal/telemetry"
 	log "github.com/sirupsen/logrus"
@@ -451,6 +452,10 @@ func (c *Client) executeViaStdio(ctx context.Context, server *ServerInfo, req JS
 	go func() {
 		var out JSONRPCResponse
 		err := server.ResponseDecoder.Decode(&out)
+		if err == nil {
+			// The decoder has UseNumber set (server_manager.go): keep ids above 2^53 exact.
+			jsonnum.Normalize(&out)
+		}
 		ch <- decodeResult{resp: out, err: err}
 	}()
 
@@ -588,11 +593,13 @@ func (c *Client) executeViaHTTP(ctx context.Context, server *ServerInfo, req JSO
 	}
 
 	// Parse JSON-RPC response
+	// jsonnum, not json: a row id above 2^53 must keep every digit
+	// (KI-ORCH-JSON-ROUNDS-INTS-ABOVE-2-53).
 	var rpcResp JSONRPCResponse
-	if err := json.Unmarshal(body, &rpcResp); err != nil {
+	if err := jsonnum.Unmarshal(body, &rpcResp); err != nil {
 		// Try parsing as direct result (some connectors don't wrap in JSON-RPC)
 		var directResult map[string]interface{}
-		if json.Unmarshal(body, &directResult) == nil {
+		if jsonnum.Unmarshal(body, &directResult) == nil {
 			// Check if it has success/error fields
 			if success, ok := directResult["success"].(bool); ok {
 				if !success {

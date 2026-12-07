@@ -10,6 +10,8 @@ import (
 	"time"
 
 	log "github.com/sirupsen/logrus"
+
+	"github.com/rsync-ai/backend-orchestrator/internal/jsonnum"
 )
 
 // Checkpoint represents a pipeline checkpoint
@@ -113,7 +115,8 @@ func GetCheckpointForTable(ctx context.Context, db *sql.DB, pipelineID, table st
 	}
 
 	if len(positionJSON) > 0 {
-		if err := json.Unmarshal(positionJSON, &cp.Position); err != nil {
+		// jsonnum: a key above 2^53 must keep its digits, or a resume skips rows.
+		if err := jsonnum.Unmarshal(positionJSON, &cp.Position); err != nil {
 			return nil, fmt.Errorf("%w: pipeline %s table %s: %v",
 				ErrCheckpointPositionUnreadable, pipelineID, table, err)
 		}

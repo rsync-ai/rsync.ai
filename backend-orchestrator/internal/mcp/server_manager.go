@@ -20,6 +20,7 @@ import (
 	log "github.com/sirupsen/logrus"
 
 	"github.com/rsync-ai/backend-orchestrator/internal/connectorpaths"
+	"github.com/rsync-ai/backend-orchestrator/internal/jsonnum"
 )
 
 // ConnectorMetadata represents the metadata.json structure
@@ -828,6 +829,9 @@ func (sm *ServerManager) StartServer(config ServerConfig) (*ServerInfo, error) {
 	server.StdinPipe = stdin
 	server.StdoutPipe = stdout
 	server.ResponseDecoder = json.NewDecoder(stdout)
+	// Numbers decode as json.Number and every reader runs jsonnum.Normalize, so an
+	// id above 2^53 keeps its digits (KI-ORCH-JSON-ROUNDS-INTS-ABOVE-2-53).
+	server.ResponseDecoder.UseNumber()
 	server.mu.Unlock()
 
 	log.Infof("✅ Started MCP server: %s (PID: %d)", config.Name, server.PID)
@@ -1490,6 +1494,9 @@ func (sm *ServerManager) GetCapabilities(name string, config map[string]string) 
 	var response map[string]interface{}
 	err = server.ResponseDecoder.Decode(&response)
 	server.mu.Unlock()
+	if err == nil {
+		jsonnum.Normalize(&response)
+	}
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)

@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"math"
+	"math/big"
 	"math/rand"
 	"time"
 
@@ -3725,16 +3727,12 @@ func maxCursorValue(a, b interface{}) interface{} {
 // compareCursorScalars orders two cursor values of one type family: 1 when a
 // is larger, -1 when b is, 0 when equal, 2 when they cannot be compared.
 func compareCursorScalars(a, b interface{}) int {
-	af, aok := cursorAsFloat(a)
-	bf, bok := cursorAsFloat(b)
+	// Exact, not through float64: ids above 2^53 arrive as json.Number and two of
+	// them a few apart are the same float64 (KI-ORCH-JSON-ROUNDS-INTS-ABOVE-2-53).
+	af, aok := cursorAsBig(a)
+	bf, bok := cursorAsBig(b)
 	if aok && bok {
-		switch {
-		case af > bf:
-			return 1
-		case af < bf:
-			return -1
-		}
-		return 0
+		return af.Cmp(bf)
 	}
 	as, aok := a.(string)
 	bs, bok := b.(string)
@@ -3748,6 +3746,27 @@ func compareCursorScalars(a, b interface{}) int {
 		return 0
 	}
 	return 2
+}
+
+// cursorAsBig is cursorAsFloat at a precision that holds every digit of a
+// 64-bit id, for ordering cursor values exactly.
+func cursorAsBig(v interface{}) (*big.Float, bool) {
+	const prec = 256
+	switch n := v.(type) {
+	case json.Number:
+		f, _, err := big.ParseFloat(n.String(), 10, prec, big.ToNearestEven)
+		return f, err == nil
+	case int:
+		return new(big.Float).SetPrec(prec).SetInt64(int64(n)), true
+	case int32:
+		return new(big.Float).SetPrec(prec).SetInt64(int64(n)), true
+	case int64:
+		return new(big.Float).SetPrec(prec).SetInt64(n), true
+	}
+	if f, ok := cursorAsFloat(v); ok && !math.IsNaN(f) {
+		return new(big.Float).SetPrec(prec).SetFloat64(f), true
+	}
+	return nil, false
 }
 
 // cursorAsFloat coerces a JSON-decoded cursor value to a float64 when it is
