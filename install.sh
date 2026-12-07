@@ -23,7 +23,7 @@ RSYNC_REPO="${RSYNC_REPO:-rsync-ai/rsync.ai}"
 # compose half and a "last publish" pointer on the image half, so the two halves
 # advance at different rates and a curl-pipe install is not reproducible. A tag
 # takes both halves from the same commit. Pass RSYNC_REF=main to track the branch.
-RSYNC_REF="${RSYNC_REF:-v0.3.1}"
+RSYNC_REF="${RSYNC_REF:-v0.3.2}"
 # The image tag that pairs with RSYNC_REF. Both halves of an install have to name
 # the same code: the compose file is fetched from RSYNC_REF, and the images that
 # compose file starts are pulled at this tag. Left independent they drift, and did
@@ -1704,8 +1704,31 @@ services_with_health() {
     | awk -v want="$1" '$2 == want { print $1 }' || true
 }
 
+# The connector containers rsync.ai starts on demand are not compose services: the
+# connector-deployer creates them, under the compose project label rsync-ai-mcp, the
+# first time a pipeline needs one. `up -d` never sees them and the orchestrator reuses
+# any running one, so after an upgrade they kept running the old version's code
+# (KI-DOCKER-UPGRADE-KEEPS-OLD-CONNECTORS). Remove them before `up -d`; each is
+# recreated from this version the next time a pipeline uses it. Both labels, so no
+# service of this install's own compose project can match. Never fatal.
+remove_on_demand_connectors() {
+  local ids="" n=0
+  ids=$(docker ps -aq --filter "label=com.docker.compose.project=rsync-ai-mcp" \
+    --filter "label=mcp.managed=true" 2>/dev/null || true)
+  [[ -n "$ids" ]] || return 0
+  n=$(printf '%s\n' "$ids" | awk 'NF { c++ } END { print c + 0 }')
+  info "Removing ${n} connector container(s) from the previous run; each is recreated from this version on next use."
+  # shellcheck disable=SC2086 # one id per word, on purpose
+  if ! docker rm -fv $ids >/dev/null 2>&1; then
+    warn "Could not remove every connector container. Until you do, a connector may run old code:"
+    echo "    docker rm -fv \$(docker ps -aq --filter label=com.docker.compose.project=rsync-ai-mcp --filter label=mcp.managed=true)"
+  fi
+  return 0
+}
+
 start_stack() {
   section "Starting rsync.ai"
+  remove_on_demand_connectors
   # `up -d` normally returns in seconds. On the bundled-LLM path it BLOCKS until
   # the model is on disk, because the three Python services wait on ollama-pull
   # completing successfully -- deliberately so, since an Ollama with no model

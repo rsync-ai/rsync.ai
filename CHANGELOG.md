@@ -12,6 +12,25 @@ All notable changes to rsync.ai are documented in this file.
 Changes since the last release. They move under a version heading when that version
 is tagged.
 
+Fixes only: the three data and upgrade problems listed as Known issues in v0.3.1. No new
+features, no migration. Upgrade in place: re-run `install.sh` (or `helm upgrade`) at v0.3.2.
+
+### 🐛 Fixed
+- **A copy keeps whole numbers above 2^53 exact** (9,007,199,254,740,992), including MySQL
+  `BIGINT UNSIGNED` values above 2^63. v0.3.1 and earlier could store such a value rounded,
+  without an error, and ids that rounded to the same value merged into one destination row.
+  A CDC delete now matches the exact id too, so it cannot remove a neighbouring row, and
+  transform rules accept these values. Rows an earlier version already copied keep their
+  rounded values: run a Reload on the pipeline to copy them again.
+- **A run failed for missing rows goes back to where it started.** If the destination wrote
+  fewer rows than it received without reporting an error, the run failed but kept its resume
+  point, so the next run of an incremental pipeline read only newer rows and reported
+  `completed`. The resume point now moves back, and the next run re-reads those rows.
+- **An `install.sh` upgrade replaces the connector containers rsync.ai starts on demand.**
+  They used to keep running the old version's code. The installer removes them before it
+  starts the new version, and each is recreated the next time a pipeline uses it. If you
+  upgrade by hand with `docker compose pull` and `up -d`, remove them yourself.
+
 ## [0.3.1] - 2026-12-03
 
 Fixes only, from testing v0.3.0 on a fresh VM and a GKE cluster. No new features, no

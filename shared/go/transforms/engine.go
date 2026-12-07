@@ -999,7 +999,7 @@ func toStringMap(v interface{}) (map[string]interface{}, bool) {
 			return nil, false
 		}
 		var m map[string]interface{}
-		if err := json.Unmarshal([]byte(s), &m); err == nil {
+		if err := unmarshalExact([]byte(s), &m); err == nil {
 			return m, true
 		}
 		return nil, false
@@ -1009,7 +1009,7 @@ func toStringMap(v interface{}) (map[string]interface{}, bool) {
 			return nil, false
 		}
 		var m map[string]interface{}
-		if err := json.Unmarshal(t, &m); err == nil {
+		if err := unmarshalExact(t, &m); err == nil {
 			return m, true
 		}
 		return nil, false
@@ -1030,7 +1030,7 @@ func toSlice(v interface{}) ([]interface{}, bool) {
 			return nil, false
 		}
 		var arr []interface{}
-		if err := json.Unmarshal([]byte(s), &arr); err == nil {
+		if err := unmarshalExact([]byte(s), &arr); err == nil {
 			return arr, true
 		}
 		return nil, false
@@ -1040,7 +1040,7 @@ func toSlice(v interface{}) ([]interface{}, bool) {
 			return nil, false
 		}
 		var arr []interface{}
-		if err := json.Unmarshal(t, &arr); err == nil {
+		if err := unmarshalExact(t, &arr); err == nil {
 			return arr, true
 		}
 		return nil, false
@@ -1396,13 +1396,9 @@ func convertValue(v interface{}, to string) (interface{}, error) {
 			if s == "" {
 				return nil, fmt.Errorf("empty string")
 			}
-			if i, err := strconv.ParseInt(s, 10, 64); err == nil {
-				return int(i), nil
-			}
-			if f, err := strconv.ParseFloat(s, 64); err == nil {
-				return int(f), nil
-			}
-			return nil, fmt.Errorf("invalid int: %q", n)
+			return intFromText(s)
+		case json.Number:
+			return intFromText(n.String())
 		default:
 			return nil, fmt.Errorf("cannot convert %T to int", v)
 		}
@@ -1426,6 +1422,8 @@ func convertValue(v interface{}, to string) (interface{}, error) {
 				return nil, fmt.Errorf("invalid float: %q", n)
 			}
 			return f, nil
+		case json.Number:
+			return n.Float64()
 		default:
 			return nil, fmt.Errorf("cannot convert %T to float", v)
 		}
@@ -1449,6 +1447,12 @@ func convertValue(v interface{}, to string) (interface{}, error) {
 			default:
 				return nil, fmt.Errorf("invalid bool: %q", b)
 			}
+		case json.Number:
+			f, err := b.Float64()
+			if err != nil {
+				return nil, fmt.Errorf("invalid bool: %q", b)
+			}
+			return f != 0, nil
 		default:
 			return nil, fmt.Errorf("cannot convert %T to bool", v)
 		}

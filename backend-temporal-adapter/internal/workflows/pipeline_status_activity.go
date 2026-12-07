@@ -161,6 +161,9 @@ func writePipelineStatus(ctx context.Context, pipelineID string, executionID str
 			)
 			status = "failed"
 			silentDrop = true
+			// The executor's checkpoints already moved past the missing rows; put them
+			// back so a Resume re-reads them (KI-PARTIAL-LANDING-NOT-REWOUND).
+			dropReason += postflightRewind(ctx, db, pipelineID, executionID)
 			if errorMessage == "" {
 				errorMessage = dropReason
 			} else {

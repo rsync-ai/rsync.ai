@@ -6841,16 +6841,13 @@ func parseSinkMessage(cfg *WorkerConfig, msg kafka.Message) (*SinkMessage, error
 	// exact float64 representation — encoding/json's default for a JSON number into
 	// interface{} — so it rounds (to 9223372036854775808), overflows on INSERT
 	// ("bigint out of range") and the row is silently DLQ'd. normalizeJSONNumbers
-	// then re-materializes each json.Number as int64 (exact integers) or float64,
-	// restoring the concrete Go types every downstream consumer already expects
-	// while preserving full int64 precision. Source-agnostic (CDC + batch).
-	var payload map[string]interface{}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&payload); err != nil {
+	// then re-materializes each json.Number as int64 or float64, the concrete Go types
+	// every downstream consumer already expects, and leaves a whole number beyond int64
+	// as its exact literal. Source-agnostic (CDC + batch).
+	payload, err := decodeJSONObjectExact(raw)
+	if err != nil {
 		return nil, fmt.Errorf("invalid json payload: %w", err)
 	}
-	normalizeJSONNumbers(payload)
 
 	// Debezium (Kafka Connect JsonConverter with schemas enabled) message shape:
 	//   {"schema": {...}, "payload": {"op":"c|u|d|r","before":{...},"after":{...},"source":{...},"ts_ms":...}}
@@ -7266,8 +7263,9 @@ func parseCDCMessage(cfg *WorkerConfig, msg kafka.Message, payload map[string]in
 	// Derive key fields from Kafka message key (Debezium emits PK as JSON object).
 	// Example key: {"event_id":1}
 	if len(msg.Key) > 0 {
-		var keyEnvelope map[string]interface{}
-		if err := json.Unmarshal(msg.Key, &keyEnvelope); err == nil && len(keyEnvelope) > 0 {
+		// Exact numbers: a delete is applied by this key alone, so a rounded id would
+		// delete another row, or none.
+		if keyEnvelope, err := decodeJSONObjectExact(msg.Key); err == nil && len(keyEnvelope) > 0 {
 			// When Kafka Connect JsonConverter schemas are enabled, the key is wrapped:
 			//   {"schema": {...}, "payload": {...}}
 			// Unwrap to get actual PK fields.
@@ -8113,8 +8111,7 @@ func normalizeMongoID(v interface{}) string {
 			return ""
 		}
 		if strings.HasPrefix(s, "{") {
-			var m map[string]interface{}
-			if json.Unmarshal([]byte(s), &m) == nil {
+			if m, err := decodeJSONObjectExact([]byte(s)); err == nil {
 				return normalizeMongoIDFromMap(m)
 			}
 		}
@@ -8271,15 +8268,14 @@ func decodeMongoDocument(cfg *WorkerConfig, sm *SinkMessage, payload map[string]
 }
 
 // normalizeJSONNumbers walks a value decoded with json.Decoder.UseNumber and
-// replaces every json.Number with a concrete Go numeric type: int64 when the
-// literal is an exact integer, else float64. This preserves full int64 precision
-// for BIGINT values (a plain json.Unmarshal forces every number through float64,
-// which rounds values near ±2^63) while restoring the exact type shape every
-// downstream consumer already handles — DDL derivation, the transform engine
-// (convertValue/toFloat64 accept int64/float64 but not json.Number), and JSON
-// re-marshal to the destination connector. A magnitude that fits neither int64
-// nor float64 is kept as its string form rather than dropped. Mutates maps and
-// slices in place; returns the (possibly replaced) value for scalar callers.
+// replaces every json.Number that a concrete Go numeric type can hold: int64 when
+// the literal is an integer within int64, float64 when it has a fraction or an
+// exponent. A whole number beyond int64 (MySQL BIGINT UNSIGNED, NUMERIC(30,0)) fits
+// neither, so it stays json.Number, which re-marshals as the original digits:
+// through float64, 18446744073709551024 and ...025 became one id and their rows
+// merged (KI-ORCH-JSON-ROUNDS-INTS-ABOVE-2-53). A fraction too large for float64 is
+// kept as its string form rather than dropped. Mutates maps and slices in place;
+// returns the (possibly replaced) value for scalar callers.
 func normalizeJSONNumbers(v interface{}) interface{} {
 	switch t := v.(type) {
 	case map[string]interface{}:
@@ -8296,6 +8292,9 @@ func normalizeJSONNumbers(v interface{}) interface{} {
 		if i, err := t.Int64(); err == nil {
 			return i
 		}
+		if !strings.ContainsAny(t.String(), ".eE") {
+			return t
+		}
 		if f, err := t.Float64(); err == nil {
 			return f
 		}
@@ -8303,6 +8302,20 @@ func normalizeJSONNumbers(v interface{}) interface{} {
 	default:
 		return v
 	}
+}
+
+// decodeJSONObjectExact decodes one JSON object without rounding a whole number (see
+// normalizeJSONNumbers). Use it for anything that carries row values or keys; a plain
+// json.Unmarshal rounds every integer above 2^53. JSON null gives a nil map.
+func decodeJSONObjectExact(raw []byte) (map[string]interface{}, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var obj map[string]interface{}
+	if err := dec.Decode(&obj); err != nil {
+		return nil, err
+	}
+	normalizeJSONNumbers(obj)
+	return obj, nil
 }
 
 // toInt64 reads a whole number from a config value. A string may also be a whole
@@ -8571,8 +8584,9 @@ func fetchFromMinIOOnce(ctx context.Context, httpClient *http.Client, claimCheck
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 
-	var out map[string]interface{}
-	if err := json.Unmarshal(raw, &out); err != nil {
+	// The staged rows themselves: the same exact decode as an inline message.
+	out, err := decodeJSONObjectExact(raw)
+	if err != nil {
 		return nil, fmt.Errorf("minio response not json: %w", err)
 	}
 	res, ok := out["result"].(map[string]interface{})
