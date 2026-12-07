@@ -12,6 +12,8 @@ All notable changes to rsync.ai are documented in this file.
 Changes since the last release. They move under a version heading when that version
 is tagged.
 
+## [0.3.2] - 2026-12-07
+
 Fixes only: the three data and upgrade problems listed as Known issues in v0.3.1. No new
 features, no migration. Upgrade in place: re-run `install.sh` (or `helm upgrade`) at v0.3.2.
 
