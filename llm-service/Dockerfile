@@ -2,7 +2,7 @@
 # amd64 and arm64 both resolve through it). The tag alone floats, and every
 # layer below here -- apt, pip, spacy -- is invalidated the moment upstream
 # republishes it. Bump deliberately, not by accident.
-FROM python:3.11-slim@sha256:07d4824036af339fa1b6ef769cc99d9c10a141769538b52b3b597c84f7a7b535
+FROM python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d
 
 # Install Docker CLI + buildx plugin via apt (avoids curl|sh supply chain risk).
 # buildx is required for BuildKit named contexts (--build-context shared=...), which
